@@ -1,0 +1,270 @@
+import SwiftUI
+import AppKit
+import ZJUConnectCore
+
+@main
+struct ZJUConnectMacApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+    var body: some Scene {
+        Window("ZJU Connect for Mac", id: "main") {
+            MainView(appState: appDelegate.appState)
+                .onAppear {
+                    appDelegate.configureMainWindowIfNeeded()
+                }
+        }
+        .defaultSize(width: 820, height: 470)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("关于 ZJU Connect for Mac") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.showAbout = true
+                }
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("设置...") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.showSettings = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(after: .newItem) {
+                Button("导出日志...") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.exportLogs()
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+            }
+            CommandMenu("高级") {
+                Button("创建 L2TP VPN...") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.showCreateL2tpConfirm = true
+                }
+                .disabled(appDelegate.appState.isL2tpConnected || appDelegate.appState.isBusy)
+
+                Menu("静态路由") {
+                    Button("设置静态路由...") {
+                        appDelegate.showMainWindow()
+                        Task { await appDelegate.appState.requestSetStaticRoutes() }
+                    }
+                    .disabled(appDelegate.appState.isBusy)
+
+                    Button("删除静态路由...") {
+                        appDelegate.showMainWindow()
+                        appDelegate.appState.showDeleteRouteConfirm = true
+                    }
+                    .disabled(appDelegate.appState.isBusy)
+                }
+            }
+            CommandGroup(replacing: .help) {
+                Button("清除系统代理") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.showClearProxyConfirm = true
+                }
+                Button("网络诊断") {
+                    appDelegate.showMainWindow()
+                    Task { await appDelegate.appState.runNetworkDiagnosis() }
+                }
+                Divider()
+                Button("关于本软件") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.showAbout = true
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private static let reopenNotification = Notification.Name("com.zjuconnect.mac.reopen")
+
+    let appState = AppState()
+    private var statusItem: NSStatusItem?
+    private weak var mainWindow: NSWindow?
+    private var shouldStartMinimized = false
+    private var isQuitting = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        shouldStartMinimized = ProcessInfo.processInfo.arguments.contains("-s")
+
+        // Enforce single instance
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            let others = running.filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+            if !others.isEmpty {
+                DistributedNotificationCenter.default().post(name: Self.reopenNotification, object: nil)
+                others.first?.activate(options: [.activateIgnoringOtherApps])
+                NSApp.terminate(nil)
+                return
+            }
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        setupStatusBarItem()
+
+        appState.onStatusChanged = { [weak self] in
+            self?.refreshStatusMenu()
+        }
+        appState.startIfNeeded()
+
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.reopenNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.showMainWindow()
+            }
+        }
+
+        if shouldStartMinimized {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                for window in NSApp.windows where window.title.contains("ZJU Connect") {
+                    window.orderOut(nil)
+                }
+            }
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    func configureMainWindowIfNeeded() {
+        guard mainWindow == nil else { return }
+        if let window = NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) {
+            mainWindow = window
+            window.delegate = self
+            window.title = "ZJU Connect for Mac v\(AppState.appVersion)"
+            if shouldStartMinimized {
+                window.orderOut(nil)
+            }
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if isQuitting { return true }
+        // Match Windows tray behavior: hide to menu bar instead of terminating
+        sender.orderOut(nil)
+        return false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showMainWindow()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        isQuitting = true
+        appState.cleanUpWhenQuit()
+    }
+
+    func showMainWindow() {
+        configureMainWindowIfNeeded()
+        if let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - Menu Bar Status Item
+
+    private func setupStatusBarItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.image = NSImage(systemSymbolName: "network", accessibilityDescription: "ZJU Connect")
+            button.toolTip = "ZJU Connect for Mac"
+        }
+        self.statusItem = item
+        refreshStatusMenu()
+    }
+
+    private func refreshStatusMenu() {
+        guard let item = statusItem else { return }
+
+        let symbolName = appState.isAnyConnectionActive ? "network.badge.shield.half.filled" : "network"
+        item.button?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "ZJU Connect")
+        item.button?.toolTip = "ZJU Connect for Mac - \(appState.statusSummary)"
+
+        let menu = NSMenu()
+
+        let statusLine = NSMenuItem(title: appState.statusSummary, action: nil, keyEquivalent: "")
+        statusLine.isEnabled = false
+        menu.addItem(statusLine)
+
+        menu.addItem(.separator())
+
+        let toggleTitle: String
+        switch appState.mode {
+        case .rvpn:
+            toggleTitle = appState.isRvpnConnected ? "断开 RVPN" : "连接 RVPN"
+        case .webLogin:
+            toggleTitle = appState.isWebLogged ? "注销网页认证" : "登录网页认证"
+        case .l2tp:
+            toggleTitle = appState.isL2tpConnected ? "断开 L2TP" : "连接 L2TP"
+        }
+        let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(menuTogglePrimary), keyEquivalent: "")
+        toggleItem.target = self
+        toggleItem.isEnabled = !appState.isBusy
+        menu.addItem(toggleItem)
+
+        if appState.mode == .rvpn && appState.isRvpnConnected && !appState.settings.tunMode {
+            let proxyTitle = appState.isSystemProxySet
+                ? (appState.backedUpProxySummary != nil ? "恢复原系统代理" : "清除系统代理")
+                : "设置系统代理"
+            let proxyItem = NSMenuItem(title: proxyTitle, action: #selector(menuToggleProxy), keyEquivalent: "")
+            proxyItem.target = self
+            menu.addItem(proxyItem)
+        }
+
+        menu.addItem(.separator())
+
+        let showItem = NSMenuItem(title: "显示主窗口", action: #selector(menuShowWindow), keyEquivalent: "")
+        showItem.target = self
+        menu.addItem(showItem)
+
+        let settingsItem = NSMenuItem(title: "设置...", action: #selector(menuOpenSettings), keyEquivalent: "")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        let diagItem = NSMenuItem(title: "网络诊断", action: #selector(menuOpenDiagnosis), keyEquivalent: "")
+        diagItem.target = self
+        menu.addItem(diagItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "退出 ZJU Connect", action: #selector(menuQuit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        item.menu = menu
+    }
+
+    @objc private func menuShowWindow() {
+        showMainWindow()
+    }
+
+    @objc private func menuOpenSettings() {
+        showMainWindow()
+        appState.showSettings = true
+    }
+
+    @objc private func menuOpenDiagnosis() {
+        showMainWindow()
+        Task { await appState.runNetworkDiagnosis() }
+    }
+
+    @objc private func menuTogglePrimary() {
+        Task { await appState.performPrimaryAction() }
+    }
+
+    @objc private func menuToggleProxy() {
+        Task { await appState.toggleSystemProxy() }
+    }
+
+    @objc private func menuQuit() {
+        isQuitting = true
+        NSApp.terminate(nil)
+    }
+}

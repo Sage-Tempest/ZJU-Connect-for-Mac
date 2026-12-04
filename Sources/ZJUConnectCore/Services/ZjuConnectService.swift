@@ -1,0 +1,444 @@
+import Foundation
+
+public struct ZjuConnectLaunchOptions: Equatable, Sendable {
+    public var protocolName: String
+    public var username: String
+    public var password: String
+    public var server: String
+    public var port: Int
+    public var disableMultiLine: Bool
+    public var proxyAll: Bool
+    public var socksBind: String
+    public var httpBind: String
+    public var tunMode: Bool
+    public var addRoute: Bool
+    public var hijackDns: Bool
+    public var debugDump: Bool
+    public var tcpPortForwarding: String
+    public var udpPortForwarding: String
+    public var dialDirectProxy: String
+    public var clientDataFile: String
+    public var graphCodeFile: String
+    public var loginDomain: String
+
+    public init(
+        protocolName: String,
+        username: String,
+        password: String,
+        server: String = "rvpn.zju.edu.cn",
+        port: Int = 443,
+        disableMultiLine: Bool = false,
+        proxyAll: Bool = false,
+        socksBind: String = "127.0.0.1:11080",
+        httpBind: String = "127.0.0.1:11081",
+        tunMode: Bool = false,
+        addRoute: Bool = true,
+        hijackDns: Bool = true,
+        debugDump: Bool = false,
+        tcpPortForwarding: String = "",
+        udpPortForwarding: String = "",
+        dialDirectProxy: String = "",
+        clientDataFile: String = "",
+        graphCodeFile: String = "",
+        loginDomain: String = "Radius"
+    ) {
+        self.protocolName = protocolName
+        self.username = username
+        self.password = password
+        self.server = server
+        self.port = port
+        self.disableMultiLine = disableMultiLine
+        self.proxyAll = proxyAll
+        self.socksBind = socksBind
+        self.httpBind = httpBind
+        self.tunMode = tunMode
+        self.addRoute = addRoute
+        self.hijackDns = hijackDns
+        self.debugDump = debugDump
+        self.tcpPortForwarding = tcpPortForwarding
+        self.udpPortForwarding = udpPortForwarding
+        self.dialDirectProxy = dialDirectProxy
+        self.clientDataFile = clientDataFile
+        self.graphCodeFile = graphCodeFile
+        self.loginDomain = loginDomain
+    }
+
+    public func buildArguments() -> [String] {
+        var args: [String] = [
+            "--protocol", protocolName,
+            "--username", username,
+            "--password", password
+        ]
+
+        if !server.isEmpty {
+            args += ["--server", server]
+        }
+        if port > 0 {
+            args += ["--port", String(port)]
+        }
+        if disableMultiLine {
+            args.append("--disable-multi-line")
+        }
+        if proxyAll {
+            args.append("--proxy-all")
+        }
+        if tunMode {
+            args.append("--tun-mode")
+            if hijackDns {
+                args.append("--dns-hijack")
+                args.append("--fake-ip")
+            }
+            if addRoute {
+                args.append("--add-route")
+            }
+        }
+        if debugDump {
+            args.append("--debug-dump")
+        }
+        if !socksBind.isEmpty {
+            args += ["--socks-bind", socksBind]
+        }
+        if !httpBind.isEmpty {
+            args += ["--http-bind", httpBind]
+        }
+        if !tcpPortForwarding.isEmpty {
+            args += ["--tcp-port-forwarding", tcpPortForwarding]
+        }
+        if !udpPortForwarding.isEmpty {
+            args += ["--udp-port-forwarding", udpPortForwarding]
+        }
+        if !dialDirectProxy.isEmpty {
+            args += ["--dial-direct-proxy", dialDirectProxy]
+        }
+        if !clientDataFile.isEmpty {
+            args += ["--client-data-file", clientDataFile]
+        }
+        if !graphCodeFile.isEmpty {
+            args += ["--graph-code-file", graphCodeFile]
+        }
+        if !loginDomain.isEmpty {
+            args += ["--login-domain", loginDomain]
+        }
+
+        return args
+    }
+}
+
+public struct CaptchaClickPoint: Equatable, Sendable {
+    public let x: Int
+    public let y: Int
+
+    public init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+}
+
+public enum CaptchaPayloadBuilder {
+    public static func buildJSON(points: [CaptchaClickPoint], originalWidth: Int, originalHeight: Int) -> String {
+        let coords = points.map { [$0.x, $0.y] }
+        let dict: [String: Any] = [
+            "coordinates": coords,
+            "width": originalWidth,
+            "height": originalHeight
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: []),
+              let json = String(data: data, encoding: .utf8) else {
+            return "{\"coordinates\":[],\"width\":\(originalWidth),\"height\":\(originalHeight)}"
+        }
+        return json
+    }
+}
+
+public enum ZjuConnectEvent: Equatable, Sendable {
+    case output(String)
+    case ready
+    case loginFailed
+    case accessDenied
+    case smsCodeRequired
+    case graphCheckCodeRequired
+    case randCodeRequired
+    case finished(Int32)
+}
+
+/// Decodes arbitrary streaming byte chunks into valid UTF-8 strings without corrupting
+/// multi-byte characters split across pipe read boundaries, and preserves a short tail
+/// buffer so interactive prompts split across reads are never missed.
+public final class StreamEventParser: @unchecked Sendable {
+    private var pendingBytes = Data()
+    private var recentTail = ""
+    private let tunMode: Bool
+
+    public init(tunMode: Bool) {
+        self.tunMode = tunMode
+    }
+
+    public func feed(_ data: Data) -> [ZjuConnectEvent] {
+        guard !data.isEmpty else { return [] }
+        pendingBytes.append(data)
+
+        // Decode longest valid UTF-8 prefix, leaving any trailing incomplete multibyte sequence (1-3 bytes)
+        let decoded = decodeValidUTF8Prefix()
+        guard !decoded.isEmpty else { return [] }
+
+        let searchWindow = recentTail + decoded
+        // Keep last 120 chars for split prompt matching
+        if searchWindow.count > 120 {
+            recentTail = String(searchWindow.suffix(120))
+        } else {
+            recentTail = searchWindow
+        }
+
+        var events: [ZjuConnectEvent] = [.output(decoded)]
+        let detected = Self.detectSignals(in: decoded, combinedWindow: searchWindow, tunMode: tunMode)
+        events.append(contentsOf: detected)
+
+        // Clear recentTail after matching interactive prompt so it won't double-fire on the next chunk
+        if detected.contains(where: {
+            switch $0 {
+            case .smsCodeRequired, .graphCheckCodeRequired, .randCodeRequired:
+                return true
+            default:
+                return false
+            }
+        }) {
+            recentTail = ""
+        }
+
+        return events
+    }
+
+    private func decodeValidUTF8Prefix() -> String {
+        if let full = String(data: pendingBytes, encoding: .utf8) {
+            pendingBytes.removeAll(keepingCapacity: true)
+            return full
+        }
+
+        // Trim 1..3 trailing bytes in case a multi-byte UTF-8 char was cut at chunk boundary
+        let maxTrim = min(3, pendingBytes.count)
+        for trim in 1...maxTrim {
+            let prefixLen = pendingBytes.count - trim
+            if prefixLen == 0 {
+                return ""
+            }
+            let prefix = pendingBytes.prefix(prefixLen)
+            if let str = String(data: prefix, encoding: .utf8) {
+                pendingBytes.removeFirst(prefixLen)
+                return str
+            }
+        }
+
+        // Truly invalid UTF-8 bytes: lossy decode so buffer never stalls
+        let lossy = String(decoding: pendingBytes, as: UTF8.self)
+        pendingBytes.removeAll(keepingCapacity: true)
+        return lossy
+    }
+
+    public static func detectSignals(in currentChunk: String, combinedWindow: String, tunMode: Bool) -> [ZjuConnectEvent] {
+        var events: [ZjuConnectEvent] = []
+
+        if currentChunk.contains("VPN client started")
+            || currentChunk.contains("HTTP server listening on")
+            || currentChunk.contains("SOCKS5 server listening on")
+            || combinedWindow.contains("VPN client started")
+            || combinedWindow.contains("HTTP server listening on") {
+            events.append(.ready)
+        }
+
+        if currentChunk.contains("Login FAILED") || currentChunk.contains("too many login failures") {
+            events.append(.loginFailed)
+        }
+
+        if currentChunk.contains("Access is denied.")
+            || (tunMode && (currentChunk.localizedCaseInsensitiveContains("operation not permitted")
+                            || currentChunk.localizedCaseInsensitiveContains("permission denied"))) {
+            events.append(.accessDenied)
+        }
+
+        if combinedWindow.contains("Please enter the SMS verification code:") {
+            events.append(.smsCodeRequired)
+        }
+        if combinedWindow.contains("Please enter the graph check code JSON:") {
+            events.append(.graphCheckCodeRequired)
+        }
+        if combinedWindow.contains("Please enter rand code:") {
+            events.append(.randCodeRequired)
+        }
+
+        return events
+    }
+}
+
+public final class ZjuConnectController: @unchecked Sendable {
+    public let sessionID = UUID()
+
+    private let lock = NSLock()
+    private var standardProcess: Process?
+    private var stdinPipe: Pipe?
+    private var privilegedSession: PrivilegedStreamingSession?
+    private var stdoutParser = StreamEventParser(tunMode: false)
+    private var stderrParser = StreamEventParser(tunMode: false)
+    private var isStopping = false
+
+    public var onEvent: (@Sendable (UUID, ZjuConnectEvent) -> Void)?
+
+    public init() {}
+
+    public func start(binaryURL: URL, options: ZjuConnectLaunchOptions) async throws {
+        stop()
+
+        lock.withLock {
+            isStopping = false
+            stdoutParser = StreamEventParser(tunMode: options.tunMode)
+            stderrParser = StreamEventParser(tunMode: options.tunMode)
+        }
+
+        let args = options.buildArguments()
+        let sid = self.sessionID
+
+        if options.tunMode {
+            let session = try PrivilegedStreamingSession()
+            session.onOutputData = { [weak self] data in
+                self?.handleStreamData(data, isStdErr: false)
+            }
+            session.onTerminated = { [weak self] code in
+                self?.lock.withLock {
+                    self?.privilegedSession = nil
+                }
+                self?.onEvent?(sid, .finished(code))
+            }
+
+            lock.withLock {
+                self.privilegedSession = session
+            }
+
+            do {
+                try await session.start(executablePath: binaryURL.path, arguments: args)
+            } catch {
+                lock.withLock {
+                    self.privilegedSession = nil
+                }
+                throw error
+            }
+        } else {
+            let process = Process()
+            process.executableURL = binaryURL
+            process.arguments = args
+
+            let inPipe = Pipe()
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardInput = inPipe
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+
+            outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let data = handle.availableData
+                guard !data.isEmpty else {
+                    handle.readabilityHandler = nil
+                    return
+                }
+                self?.handleStreamData(data, isStdErr: false)
+            }
+
+            errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let data = handle.availableData
+                guard !data.isEmpty else {
+                    handle.readabilityHandler = nil
+                    return
+                }
+                self?.handleStreamData(data, isStdErr: true)
+            }
+
+            process.terminationHandler = { [weak self] proc in
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                self?.lock.withLock {
+                    self?.standardProcess = nil
+                    self?.stdinPipe = nil
+                }
+                self?.onEvent?(sid, .finished(proc.terminationStatus))
+            }
+
+            try process.run()
+
+            lock.withLock {
+                self.standardProcess = process
+                self.stdinPipe = inPipe
+            }
+        }
+    }
+
+    public func sendInput(_ input: String) {
+        let payload = input.hasSuffix("\n") ? input : input + "\n"
+        let (pipe, priv) = lock.withLock { (stdinPipe, privilegedSession) }
+
+        if let priv {
+            priv.writeInput(payload)
+            return
+        }
+
+        if let pipe, let data = payload.data(using: .utf8) {
+            try? pipe.fileHandleForWriting.write(contentsOf: data)
+        }
+    }
+
+    public func stop(waitForExit: Bool = false) {
+        let (proc, priv) = lock.withLock { () -> (Process?, PrivilegedStreamingSession?) in
+            isStopping = true
+            let p = standardProcess
+            let s = privilegedSession
+            standardProcess = nil
+            stdinPipe = nil
+            privilegedSession = nil
+            return (p, s)
+        }
+
+        if let priv {
+            priv.stop(waitForExit: waitForExit)
+        }
+
+        if let proc, proc.isRunning {
+            proc.terminate()
+            if waitForExit {
+                let deadline = Date().addingTimeInterval(1.2)
+                while proc.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+                if proc.isRunning {
+                    kill(proc.processIdentifier, SIGKILL)
+                }
+            } else {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
+                    if proc.isRunning {
+                        kill(proc.processIdentifier, SIGKILL)
+                    }
+                }
+            }
+        }
+    }
+
+    public static func detectEvents(in output: String, tunMode: Bool = false) -> [ZjuConnectEvent] {
+        var events: [ZjuConnectEvent] = [.output(output)]
+        events.append(contentsOf: StreamEventParser.detectSignals(in: output, combinedWindow: output, tunMode: tunMode))
+        return events
+    }
+
+    private func handleStreamData(_ data: Data, isStdErr: Bool) {
+        let events = lock.withLock { () -> [ZjuConnectEvent] in
+            if isStdErr {
+                return stderrParser.feed(data)
+            } else {
+                return stdoutParser.feed(data)
+            }
+        }
+        let sid = self.sessionID
+        for event in events {
+            onEvent?(sid, event)
+        }
+    }
+
+    deinit {
+        stop(waitForExit: false)
+    }
+}

@@ -1,0 +1,490 @@
+import Foundation
+import SystemConfiguration
+
+public struct ServiceProxyState: Codable, Equatable, Sendable {
+    public var serviceName: String
+    public var httpEnabled: Bool
+    public var httpServer: String
+    public var httpPort: Int
+    public var httpsEnabled: Bool
+    public var httpsServer: String
+    public var httpsPort: Int
+    public var socksEnabled: Bool
+    public var socksServer: String
+    public var socksPort: Int
+    public var bypassDomains: [String]
+
+    public var hasAnyProxyEnabled: Bool {
+        httpEnabled || httpsEnabled || socksEnabled
+    }
+
+    public var summaryDescription: String? {
+        if httpEnabled && !httpServer.isEmpty && httpPort > 0 {
+            return "\(httpServer):\(httpPort)"
+        }
+        if httpsEnabled && !httpsServer.isEmpty && httpsPort > 0 {
+            return "\(httpsServer):\(httpsPort)"
+        }
+        if socksEnabled && !socksServer.isEmpty && socksPort > 0 {
+            return "socks5://\(socksServer):\(socksPort)"
+        }
+        return nil
+    }
+}
+
+public struct SystemProxySnapshot: Codable, Equatable, Sendable {
+    public var services: [ServiceProxyState]
+
+    public var hasAnyEnabledProxy: Bool {
+        services.contains(where: \.hasAnyProxyEnabled)
+    }
+
+    public var primaryHTTPProxyURL: String? {
+        for svc in services {
+            if svc.httpEnabled && !svc.httpServer.isEmpty && svc.httpPort > 0 {
+                return "http://\(svc.httpServer):\(svc.httpPort)"
+            }
+            if svc.httpsEnabled && !svc.httpsServer.isEmpty && svc.httpsPort > 0 {
+                return "http://\(svc.httpsServer):\(svc.httpsPort)"
+            }
+        }
+        return nil
+    }
+
+    public var primarySummary: String? {
+        services.compactMap(\.summaryDescription).first
+    }
+}
+
+public enum SystemProxyService {
+    public static let bypassDomains: [String] = [
+        "localhost",
+        "127.0.0.1",
+        "127.*",
+        "172.16.0.0/12",
+        "*.local",
+        "169.254/16"
+    ]
+
+    private static var backupFileURL: URL {
+        BinaryLocator.appSupportDirectory.appendingPathComponent("proxy_backup.json")
+    }
+
+    public static func isSystemProxyEnabled() -> Bool {
+        guard let proxies = SCDynamicStoreCopyProxies(nil) as? [String: Any] else {
+            return false
+        }
+        let httpEnabled = (proxies[kSCPropNetProxiesHTTPEnable as String] as? Int ?? 0) == 1
+        let httpsEnabled = (proxies[kSCPropNetProxiesHTTPSEnable as String] as? Int ?? 0) == 1
+        let socksEnabled = (proxies[kSCPropNetProxiesSOCKSEnable as String] as? Int ?? 0) == 1
+        return httpEnabled || httpsEnabled || socksEnabled
+    }
+
+    /// Detects an active non-ZJU-Connect HTTP proxy (e.g. Clash 127.0.0.1:7897) from either
+    /// the saved pre-ZJUConnect snapshot or the live macOS system proxy table.
+    public static func detectExternalHTTPProxyURL(excludingHTTPPort: Int, excludingSocksPort: Int) -> String? {
+        if let saved = loadSavedSnapshot(), let url = saved.primaryHTTPProxyURL {
+            return url
+        }
+
+        guard let proxies = SCDynamicStoreCopyProxies(nil) as? [String: Any] else {
+            return nil
+        }
+
+        if (proxies[kSCPropNetProxiesHTTPEnable as String] as? Int ?? 0) == 1,
+           let host = proxies[kSCPropNetProxiesHTTPProxy as String] as? String,
+           let port = proxies[kSCPropNetProxiesHTTPPort as String] as? Int,
+           !host.isEmpty, port > 0,
+           !(isLocalhost(host) && (port == excludingHTTPPort || port == excludingSocksPort)) {
+            return "http://\(host):\(port)"
+        }
+
+        if (proxies[kSCPropNetProxiesHTTPSEnable as String] as? Int ?? 0) == 1,
+           let host = proxies[kSCPropNetProxiesHTTPSProxy as String] as? String,
+           let port = proxies[kSCPropNetProxiesHTTPSPort as String] as? Int,
+           !host.isEmpty, port > 0,
+           !(isLocalhost(host) && (port == excludingHTTPPort || port == excludingSocksPort)) {
+            return "http://\(host):\(port)"
+        }
+
+        return nil
+    }
+
+    private static func isLocalhost(_ host: String) -> Bool {
+        host == "127.0.0.1" || host.lowercased() == "localhost" || host == "::1"
+    }
+
+    public static func activeNetworkServices() async -> [String] {
+        let output = await ShellRunner.run(
+            executablePath: "/usr/sbin/networksetup",
+            arguments: ["-listallnetworkservices"]
+        )
+        return parseNetworkServices(output.stdout)
+    }
+
+    public static func parseNetworkServices(_ stdout: String) -> [String] {
+        let lines = stdout.components(separatedBy: .newlines)
+        var services: [String] = []
+        for (index, rawLine) in lines.enumerated() {
+            if index == 0 { continue }
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("*") { continue }
+            services.append(line)
+        }
+        return services
+    }
+
+    public static func parseProxyBlock(_ stdout: String) -> (enabled: Bool, server: String, port: Int) {
+        var enabled = false
+        var server = ""
+        var port = 0
+        for rawLine in stdout.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("Enabled:") {
+                enabled = line.replacingOccurrences(of: "Enabled:", with: "").trimmingCharacters(in: .whitespaces).lowercased() == "yes"
+            } else if line.hasPrefix("Server:") {
+                server = line.replacingOccurrences(of: "Server:", with: "").trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("Port:") {
+                let p = line.replacingOccurrences(of: "Port:", with: "").trimmingCharacters(in: .whitespaces)
+                port = Int(p) ?? 0
+            }
+        }
+        return (enabled, server, port)
+    }
+
+    public static func parseBypassDomains(_ stdout: String) -> [String] {
+        let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.contains("There aren't any bypass domains") {
+            return []
+        }
+        return trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    public static func captureCurrentSnapshot() async -> SystemProxySnapshot {
+        let services = await activeNetworkServices()
+        var states: [ServiceProxyState] = []
+
+        for service in services {
+            let httpOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getwebproxy", service])
+            let httpsOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getsecurewebproxy", service])
+            let socksOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getsocksfirewallproxy", service])
+            let bypassOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getproxybypassdomains", service])
+
+            let http = parseProxyBlock(httpOut.stdout)
+            let https = parseProxyBlock(httpsOut.stdout)
+            let socks = parseProxyBlock(socksOut.stdout)
+            let bypass = parseBypassDomains(bypassOut.stdout)
+
+            states.append(ServiceProxyState(
+                serviceName: service,
+                httpEnabled: http.enabled,
+                httpServer: http.server,
+                httpPort: http.port,
+                httpsEnabled: https.enabled,
+                httpsServer: https.server,
+                httpsPort: https.port,
+                socksEnabled: socks.enabled,
+                socksServer: socks.server,
+                socksPort: socks.port,
+                bypassDomains: bypass
+            ))
+        }
+
+        return SystemProxySnapshot(services: states)
+    }
+
+    public static func loadSavedSnapshot() -> SystemProxySnapshot? {
+        guard let data = try? Data(contentsOf: backupFileURL) else { return nil }
+        return try? JSONDecoder().decode(SystemProxySnapshot.self, from: data)
+    }
+
+    public static func saveSnapshot(_ snapshot: SystemProxySnapshot) {
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: backupFileURL, options: .atomic)
+        }
+    }
+
+    public static func clearSavedSnapshot() {
+        try? FileManager.default.removeItem(at: backupFileURL)
+    }
+
+    /// Captures and persists the current system proxy snapshot if one is not already saved
+    /// and if the current proxy is NOT already ZJU Connect's own local proxy.
+    public static func backupCurrentProxyIfNeeded(ownHTTPPort: Int, ownSocksPort: Int) async -> SystemProxySnapshot? {
+        if let existing = loadSavedSnapshot() {
+            return existing
+        }
+
+        let snapshot = await captureCurrentSnapshot()
+        let isAlreadyOwnProxy = snapshot.services.allSatisfy { svc in
+            let httpIsOwnOrOff = !svc.httpEnabled || (isLocalhost(svc.httpServer) && svc.httpPort == ownHTTPPort)
+            let httpsIsOwnOrOff = !svc.httpsEnabled || (isLocalhost(svc.httpsServer) && svc.httpsPort == ownHTTPPort)
+            let socksIsOwnOrOff = !svc.socksEnabled || (isLocalhost(svc.socksServer) && svc.socksPort == ownSocksPort)
+            return httpIsOwnOrOff && httpsIsOwnOrOff && socksIsOwnOrOff
+        }
+
+        if snapshot.hasAnyEnabledProxy && !isAlreadyOwnProxy {
+            saveSnapshot(snapshot)
+            return snapshot
+        }
+        return nil
+    }
+
+    public static func setSystemProxy(httpPort: Int, socks5Port: Int?) async -> [String] {
+        let services = await activeNetworkServices()
+        var configured: [String] = []
+
+        for service in services {
+            let webRes = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setwebproxy", service, "127.0.0.1", String(httpPort)]
+            )
+            _ = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setsecurewebproxy", service, "127.0.0.1", String(httpPort)]
+            )
+            if let socks5Port, socks5Port > 0 {
+                _ = await ShellRunner.run(
+                    executablePath: "/usr/sbin/networksetup",
+                    arguments: ["-setsocksfirewallproxy", service, "127.0.0.1", String(socks5Port)]
+                )
+            }
+            _ = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setproxybypassdomains", service] + bypassDomains
+            )
+            if webRes.exitCode == 0 {
+                configured.append(service)
+            }
+        }
+        return configured
+    }
+
+    /// Returns true if macOS system proxy currently matches ZJU Connect's own local proxy ports.
+    public static func isPointingToOwnProxy(ownHTTPPort: Int, ownSocksPort: Int) -> Bool {
+        guard let proxies = SCDynamicStoreCopyProxies(nil) as? [String: Any] else {
+            return false
+        }
+        let httpOn = (proxies[kSCPropNetProxiesHTTPEnable as String] as? Int ?? 0) == 1
+        let httpHost = proxies[kSCPropNetProxiesHTTPProxy as String] as? String ?? ""
+        let httpPort = proxies[kSCPropNetProxiesHTTPPort as String] as? Int ?? 0
+
+        let httpsOn = (proxies[kSCPropNetProxiesHTTPSEnable as String] as? Int ?? 0) == 1
+        let httpsHost = proxies[kSCPropNetProxiesHTTPSProxy as String] as? String ?? ""
+        let httpsPort = proxies[kSCPropNetProxiesHTTPSPort as String] as? Int ?? 0
+
+        let socksOn = (proxies[kSCPropNetProxiesSOCKSEnable as String] as? Int ?? 0) == 1
+        let socksHost = proxies[kSCPropNetProxiesSOCKSProxy as String] as? String ?? ""
+        let socksPort = proxies[kSCPropNetProxiesSOCKSPort as String] as? Int ?? 0
+
+        let httpMatches = httpOn && isLocalhost(httpHost) && httpPort == ownHTTPPort
+        let httpsMatches = httpsOn && isLocalhost(httpsHost) && httpsPort == ownHTTPPort
+        let socksMatches = ownSocksPort <= 0 || (socksOn && isLocalhost(socksHost) && socksPort == ownSocksPort)
+        return httpMatches && httpsMatches && socksMatches
+    }
+
+    /// Checks whether a saved snapshot's primary proxy endpoint is still reachable (so we never
+    /// restore a dead proxy like an exited Clash instance).
+    public static func isSnapshotProxyAlive(_ snapshot: SystemProxySnapshot) -> Bool {
+        for svc in snapshot.services {
+            if svc.httpEnabled && !svc.httpServer.isEmpty && svc.httpPort > 0 {
+                if UpstreamProxyRelay.probeTCPSync(host: svc.httpServer, port: UInt16(svc.httpPort), timeoutMs: 200) {
+                    return true
+                }
+            }
+            if svc.httpsEnabled && !svc.httpsServer.isEmpty && svc.httpsPort > 0 {
+                if UpstreamProxyRelay.probeTCPSync(host: svc.httpsServer, port: UInt16(svc.httpsPort), timeoutMs: 200) {
+                    return true
+                }
+            }
+            if svc.socksEnabled && !svc.socksServer.isEmpty && svc.socksPort > 0 {
+                if UpstreamProxyRelay.probeTCPSync(host: svc.socksServer, port: UInt16(svc.socksPort), timeoutMs: 200) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Restores previously backed-up system proxy settings if available, requested, and still alive;
+    /// otherwise disables system proxy cleanly. Returns `(restoredSummary, skippedDeadSummary)`.
+    public static func restoreOrClearSystemProxy(restorePrevious: Bool) async -> (restored: String?, skippedDead: String?) {
+        if restorePrevious, let snapshot = loadSavedSnapshot(), snapshot.hasAnyEnabledProxy {
+            let alive = await Task.detached(priority: .userInitiated) {
+                isSnapshotProxyAlive(snapshot)
+            }.value
+
+            if !alive {
+                let deadSummary = snapshot.primarySummary
+                clearSavedSnapshot()
+                await clearSystemProxy()
+                return (nil, deadSummary)
+            }
+
+            for svc in snapshot.services {
+                if svc.httpEnabled && !svc.httpServer.isEmpty && svc.httpPort > 0 {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setwebproxy", svc.serviceName, svc.httpServer, String(svc.httpPort)]
+                    )
+                } else {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setwebproxystate", svc.serviceName, "off"]
+                    )
+                }
+
+                if svc.httpsEnabled && !svc.httpsServer.isEmpty && svc.httpsPort > 0 {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setsecurewebproxy", svc.serviceName, svc.httpsServer, String(svc.httpsPort)]
+                    )
+                } else {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setsecurewebproxystate", svc.serviceName, "off"]
+                    )
+                }
+
+                if svc.socksEnabled && !svc.socksServer.isEmpty && svc.socksPort > 0 {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setsocksfirewallproxy", svc.serviceName, svc.socksServer, String(svc.socksPort)]
+                    )
+                } else {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setsocksfirewallproxystate", svc.serviceName, "off"]
+                    )
+                }
+
+                let bypassArgs = svc.bypassDomains.isEmpty ? ["Empty"] : svc.bypassDomains
+                _ = await ShellRunner.run(
+                    executablePath: "/usr/sbin/networksetup",
+                    arguments: ["-setproxybypassdomains", svc.serviceName] + bypassArgs
+                )
+            }
+            let summary = snapshot.primarySummary
+            clearSavedSnapshot()
+            return (summary, nil)
+        }
+
+        clearSavedSnapshot()
+        await clearSystemProxy()
+        return (nil, nil)
+    }
+
+    /// If a previous run crashed while ZJU Connect owned the system proxy, restore the backed-up
+    /// proxy (or clear the stale local proxy) on startup so the user is never stranded offline.
+    public static func recoverOrphanedProxyIfNeeded(
+        ownHTTPPort: Int,
+        ownSocksPort: Int,
+        restorePrevious: Bool
+    ) async -> String? {
+        guard let proxies = SCDynamicStoreCopyProxies(nil) as? [String: Any] else { return nil }
+        let httpOn = (proxies[kSCPropNetProxiesHTTPEnable as String] as? Int ?? 0) == 1
+        let httpHost = proxies[kSCPropNetProxiesHTTPProxy as String] as? String ?? ""
+        let httpPort = proxies[kSCPropNetProxiesHTTPPort as String] as? Int ?? 0
+
+        let socksOn = (proxies[kSCPropNetProxiesSOCKSEnable as String] as? Int ?? 0) == 1
+        let socksHost = proxies[kSCPropNetProxiesSOCKSProxy as String] as? String ?? ""
+        let socksPort = proxies[kSCPropNetProxiesSOCKSPort as String] as? Int ?? 0
+
+        let pointingToOwnHTTP = httpOn && isLocalhost(httpHost) && httpPort == ownHTTPPort
+        let pointingToOwnSocks = socksOn && isLocalhost(socksHost) && socksPort == ownSocksPort
+
+        guard pointingToOwnHTTP || pointingToOwnSocks else { return nil }
+        let outcome = await restoreOrClearSystemProxy(restorePrevious: restorePrevious)
+        if let restored = outcome.restored {
+            return restored
+        }
+        return "已清除"
+    }
+
+    public static func clearSystemProxy() async {
+        clearSavedSnapshot()
+        let services = await activeNetworkServices()
+        for service in services {
+            _ = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setwebproxystate", service, "off"]
+            )
+            _ = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setsecurewebproxystate", service, "off"]
+            )
+            _ = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setsocksfirewallproxystate", service, "off"]
+            )
+        }
+    }
+
+    /// Synchronous best-effort proxy restore/cleanup used when app is terminating.
+    public static func restoreOrClearSystemProxySynchronously(restorePrevious: Bool) {
+        if restorePrevious,
+           let snapshot = loadSavedSnapshot(),
+           snapshot.hasAnyEnabledProxy,
+           isSnapshotProxyAlive(snapshot) {
+            for svc in snapshot.services {
+                if svc.httpEnabled && !svc.httpServer.isEmpty && svc.httpPort > 0 {
+                    runNetworksetupSync(["-setwebproxy", svc.serviceName, svc.httpServer, String(svc.httpPort)])
+                } else {
+                    runNetworksetupSync(["-setwebproxystate", svc.serviceName, "off"])
+                }
+
+                if svc.httpsEnabled && !svc.httpsServer.isEmpty && svc.httpsPort > 0 {
+                    runNetworksetupSync(["-setsecurewebproxy", svc.serviceName, svc.httpsServer, String(svc.httpsPort)])
+                } else {
+                    runNetworksetupSync(["-setsecurewebproxystate", svc.serviceName, "off"])
+                }
+
+                if svc.socksEnabled && !svc.socksServer.isEmpty && svc.socksPort > 0 {
+                    runNetworksetupSync(["-setsocksfirewallproxy", svc.serviceName, svc.socksServer, String(svc.socksPort)])
+                } else {
+                    runNetworksetupSync(["-setsocksfirewallproxystate", svc.serviceName, "off"])
+                }
+
+                let bypassArgs = svc.bypassDomains.isEmpty ? ["Empty"] : svc.bypassDomains
+                runNetworksetupSync(["-setproxybypassdomains", svc.serviceName] + bypassArgs)
+            }
+            clearSavedSnapshot()
+            return
+        }
+
+        clearSavedSnapshot()
+        clearSystemProxySynchronously()
+    }
+
+    public static func clearSystemProxySynchronously() {
+        let listProc = Process()
+        listProc.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        listProc.arguments = ["-listallnetworkservices"]
+        let pipe = Pipe()
+        listProc.standardOutput = pipe
+        listProc.standardError = FileHandle.nullDevice
+        guard (try? listProc.run()) != nil else { return }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        listProc.waitUntilExit()
+
+        let services = parseNetworkServices(String(data: data, encoding: .utf8) ?? "")
+        for service in services {
+            for flag in ["-setwebproxystate", "-setsecurewebproxystate", "-setsocksfirewallproxystate"] {
+                runNetworksetupSync([flag, service, "off"])
+            }
+        }
+    }
+
+    private static func runNetworksetupSync(_ arguments: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        p.arguments = arguments
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
+    }
+}
