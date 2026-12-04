@@ -489,4 +489,43 @@ struct CoreTests {
         }
         #expect(rec.snapshot().1 != nil)
     }
+
+    @Test("LogManager enforces disk rotation, old file pruning, and line truncation")
+    @MainActor
+    func logManagerDiskRotationAndPruning() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zjuconnect-logtest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let log = LogManager(
+            logsDirectory: tempDir,
+            maxEntries: 50,
+            maxFileBytes: 1024,      // 1 KB per file
+            maxRetainedFiles: 3,     // keep at most 3 files
+            maxTotalDiskBytes: 4096,
+            maxLineLength: 100
+        )
+
+        // Verify overly long line gets truncated
+        let longLine = String(repeating: "A", count: 300)
+        log.append(longLine, showTimestamp: false)
+        #expect(log.entries.last?.text.hasSuffix("... [truncated]") == true)
+        #expect((log.entries.last?.text.count ?? 0) < 130)
+
+        // Write ~10 KB to trigger multiple rotations and pruning
+        let chunk = String(repeating: "X", count: 80)
+        for _ in 0..<120 {
+            log.append(chunk, showTimestamp: false)
+        }
+
+        #expect(log.entries.count == 50)
+        let files = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: [.fileSizeKey])
+            .filter { $0.pathExtension == "log" }
+        #expect(files.count <= 3)
+        let totalSize = files.reduce(UInt64(0)) { sum, url in
+            let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return sum + UInt64(max(0, sz))
+        }
+        #expect(totalSize <= 4096 + 1024)
+    }
 }

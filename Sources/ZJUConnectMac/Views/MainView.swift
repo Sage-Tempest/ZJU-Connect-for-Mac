@@ -26,9 +26,13 @@ private enum LogFilter: String, CaseIterable, Identifiable {
 
 @MainActor
 private final class MainUIModel: ObservableObject {
+    @Published var copiedProxyToast = false
+}
+
+@MainActor
+private final class LogDrawerModel: ObservableObject {
     @Published var logFilter: LogFilter = .all
     @Published var autoScrollEnabled = true
-    @Published var copiedProxyToast = false
 }
 
 public struct MainView: View {
@@ -53,9 +57,12 @@ public struct MainView: View {
                         .opacity(0.35)
                         .padding(.vertical, 14)
 
-                    logDrawer
-                        .frame(minWidth: 420, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    LogDrawerView(
+                        logManager: appState.logManager,
+                        onExport: { appState.exportLogs() }
+                    )
+                    .frame(minWidth: 420, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
         }
@@ -585,109 +592,6 @@ public struct MainView: View {
         }
     }
 
-    // MARK: - Collapsible Syntax-Colored Log Drawer
-
-    private var logDrawer: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Label("运行日志", systemImage: "terminal")
-                    .font(.subheadline.weight(.semibold))
-
-                Spacer()
-
-                Button {
-                    uiModel.autoScrollEnabled.toggle()
-                } label: {
-                    Image(systemName: uiModel.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle")
-                        .foregroundStyle(uiModel.autoScrollEnabled ? Color.accentColor : Color.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help(uiModel.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
-
-                Button {
-                    appState.logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("清空当前日志")
-
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(appState.logManager.fullLogText, forType: .string)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .buttonStyle(.borderless)
-                .help("复制全部日志")
-
-                Button {
-                    appState.exportLogs()
-                } label: {
-                    Label("导出", systemImage: "square.and.arrow.up")
-                        .font(.caption)
-                }
-                .liquidGlassButton()
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 28)
-            .padding(.bottom, 8)
-
-            // Filter Pills
-            HStack(spacing: 6) {
-                ForEach(LogFilter.allCases) { filter in
-                    let active = uiModel.logFilter == filter
-                    Button {
-                        uiModel.logFilter = filter
-                    } label: {
-                        Text(filter.rawValue)
-                            .font(.caption2.weight(active ? .semibold : .regular))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .foregroundStyle(active ? .primary : .secondary)
-                            .liquidGlassCapsule(tint: active ? .accentColor : nil, interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
-                Text("\(filteredLogEntries.count) 条")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
-
-            // Log Content Area inside glass container
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        ForEach(filteredLogEntries) { entry in
-                            Text(entry.text)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(logLineColor(entry.text))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(entry.id)
-                        }
-                    }
-                    .padding(12)
-                }
-                .liquidGlassCard(cornerRadius: 16)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
-                .onChange(of: appState.logManager.lastEntryID) { lastID in
-                    guard uiModel.autoScrollEnabled, lastID > 0 else { return }
-                    if let targetID = filteredLogEntries.last?.id {
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            proxy.scrollTo(targetID, anchor: .bottom)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // MARK: - Small UI Helpers
 
     private func toolbarGlassIconButton(
@@ -718,32 +622,6 @@ public struct MainView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-    }
-
-    private var filteredLogEntries: [LogEntry] {
-        if uiModel.logFilter == .all {
-            return appState.logManager.entries
-        }
-        return appState.logManager.entries.filter { uiModel.logFilter.matches($0.text) }
-    }
-
-    private func logLineColor(_ text: String) -> Color {
-        if text.contains("失败") || text.contains("错误") || text.contains("[E]") {
-            return .red
-        }
-        if text.contains("警告") || text.contains("回退") || text.contains("断开") {
-            return .orange
-        }
-        if text.contains("-> VPN") {
-            return Color(red: 0.10, green: 0.56, blue: 0.90)
-        }
-        if text.contains("-> PROXY") {
-            return Color.purple
-        }
-        if text.contains("成功") || text.contains("KeepAlive") || text.contains("已恢复") {
-            return Color(red: 0.12, green: 0.68, blue: 0.44)
-        }
-        return .primary
     }
 
     private func modeIcon(_ mode: WorkMode) -> String {
@@ -849,5 +727,140 @@ public struct MainView: View {
         case .webLogin: return appState.isWebLogged ? "rectangle.portrait.and.arrow.right" : "person.badge.key.fill"
         case .l2tp: return appState.isL2tpConnected ? "network.slash" : "cable.connector"
         }
+    }
+}
+
+/// Dedicated view observing `LogManager` directly so live log updates stream smoothly when open,
+/// while incurring ZERO SwiftUI re-renders when the log drawer is collapsed.
+private struct LogDrawerView: View {
+    @ObservedObject var logManager: LogManager
+    let onExport: () -> Void
+
+    @StateObject private var model = LogDrawerModel()
+
+    var body: some View {
+        let displayed = filteredEntries
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Label("运行日志", systemImage: "terminal")
+                    .font(.subheadline.weight(.semibold))
+
+                Spacer()
+
+                Button {
+                    model.autoScrollEnabled.toggle()
+                } label: {
+                    Image(systemName: model.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle")
+                        .foregroundStyle(model.autoScrollEnabled ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(model.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
+
+                Button {
+                    logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("清空当前日志")
+
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(logManager.fullLogText, forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+                .help("复制全部日志")
+
+                Button {
+                    onExport()
+                } label: {
+                    Label("导出", systemImage: "square.and.arrow.up")
+                        .font(.caption)
+                }
+                .liquidGlassButton()
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 28)
+            .padding(.bottom, 8)
+
+            HStack(spacing: 6) {
+                ForEach(LogFilter.allCases) { filter in
+                    let active = model.logFilter == filter
+                    Button {
+                        model.logFilter = filter
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.caption2.weight(active ? .semibold : .regular))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(active ? .primary : .secondary)
+                            .liquidGlassCapsule(tint: active ? .accentColor : nil, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+                Text("\(displayed.count) 条")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(displayed) { entry in
+                            Text(entry.text)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(logLineColor(entry.text))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(entry.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .liquidGlassCard(cornerRadius: 16)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
+                .onChange(of: logManager.lastEntryID) { lastID in
+                    guard model.autoScrollEnabled, lastID > 0 else { return }
+                    if let targetID = displayed.last?.id {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            proxy.scrollTo(targetID, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var filteredEntries: [LogEntry] {
+        if model.logFilter == .all {
+            return logManager.entries
+        }
+        return logManager.entries.filter { model.logFilter.matches($0.text) }
+    }
+
+    private func logLineColor(_ text: String) -> Color {
+        if text.contains("失败") || text.contains("错误") || text.contains("[E]") {
+            return .red
+        }
+        if text.contains("警告") || text.contains("回退") || text.contains("断开") {
+            return .orange
+        }
+        if text.contains("-> VPN") {
+            return Color(red: 0.10, green: 0.56, blue: 0.90)
+        }
+        if text.contains("-> PROXY") {
+            return Color.purple
+        }
+        if text.contains("成功") || text.contains("KeepAlive") || text.contains("已恢复") {
+            return Color(red: 0.12, green: 0.68, blue: 0.44)
+        }
+        return .primary
     }
 }

@@ -266,7 +266,13 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
             private let lock = NSLock()
             private var completed = false
             private var stderrText = ""
-            func appendErr(_ s: String) { lock.withLock { stderrText += s } }
+            func appendErr(_ s: String) {
+                lock.withLock {
+                    if stderrText.count < 8192 {
+                        stderrText += String(s.prefix(8192 - stderrText.count))
+                    }
+                }
+            }
             func getErr() -> String { lock.withLock { stderrText } }
             func tryComplete() -> Bool {
                 lock.withLock {
@@ -421,11 +427,26 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         guard let fh = try? FileHandle(forReadingFrom: outLogURL) else { return }
         defer { try? fh.close() }
         do {
+            let fileSize = try fh.seekToEnd()
+            if logReadOffset > fileSize {
+                logReadOffset = 0
+            }
             try fh.seek(toOffset: logReadOffset)
             let newData = fh.readDataToEndOfFile()
             if !newData.isEmpty {
                 logReadOffset += UInt64(newData.count)
                 onOutputData?(newData)
+            }
+
+            // Cap /tmp out.log at 10 MB during multi-day TUN sessions.
+            // Because runner.sh redirects with `>>` (O_APPEND), truncating to 0 when caught up
+            // keeps future root writes seamless at offset 0 without growing /tmp indefinitely.
+            let maxTmpLogBytes: UInt64 = 10 * 1024 * 1024
+            if logReadOffset >= maxTmpLogBytes,
+               let wf = try? FileHandle(forWritingTo: outLogURL) {
+                defer { try? wf.close() }
+                try? wf.truncate(atOffset: 0)
+                logReadOffset = 0
             }
         } catch {
             // Ignore transient seek errors

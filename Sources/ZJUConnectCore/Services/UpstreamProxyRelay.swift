@@ -188,16 +188,25 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
     private func handleIncomingClient(_ client: NWConnection) {
         client.start(queue: queue)
-        readHTTPHeader(from: client, accumulated: Data())
+        let headerDone = OnceFlag()
+        // Prevent slowloris / stuck half-open client sockets from leaking memory or descriptors
+        queue.asyncAfter(deadline: .now() + 10.0) {
+            if headerDone.tryClaim() {
+                client.cancel()
+            }
+        }
+        readHTTPHeader(from: client, accumulated: Data(), headerDone: headerDone)
     }
 
-    private func readHTTPHeader(from client: NWConnection, accumulated: Data) {
+    private func readHTTPHeader(from client: NWConnection, accumulated: Data, headerDone: OnceFlag) {
         client.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
             guard let self else {
+                _ = headerDone.tryClaim()
                 client.cancel()
                 return
             }
             if error != nil {
+                _ = headerDone.tryClaim()
                 client.cancel()
                 return
             }
@@ -209,16 +218,18 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
             let delimiter = Data([13, 10, 13, 10]) // \r\n\r\n
             if buffer.range(of: delimiter) != nil {
+                guard headerDone.tryClaim() else { return }
                 self.dispatchClientRequest(client: client, rawRequest: buffer)
                 return
             }
 
             if isComplete || buffer.count > 65536 {
+                _ = headerDone.tryClaim()
                 client.cancel()
                 return
             }
 
-            self.readHTTPHeader(from: client, accumulated: buffer)
+            self.readHTTPHeader(from: client, accumulated: buffer, headerDone: headerDone)
         }
     }
 
@@ -261,11 +272,13 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
         upstream.stateUpdateHandler = { [weak self] state in
             guard let self else {
+                upstream.stateUpdateHandler = nil
                 upstream.cancel()
                 return
             }
             switch state {
             case .ready:
+                upstream.stateUpdateHandler = nil
                 guard once.tryClaim() else {
                     upstream.cancel()
                     return
@@ -280,6 +293,7 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
                     self.bridgeBidirectionally(client, upstream)
                 })
             case .failed, .waiting:
+                upstream.stateUpdateHandler = nil
                 if once.tryClaim() {
                     upstream.cancel()
                     self.updateState(.directFallback)
@@ -313,11 +327,13 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
         remote.stateUpdateHandler = { [weak self] state in
             guard let self else {
+                remote.stateUpdateHandler = nil
                 remote.cancel()
                 return
             }
             switch state {
             case .ready:
+                remote.stateUpdateHandler = nil
                 guard once.tryClaim() else {
                     remote.cancel()
                     return
@@ -355,6 +371,7 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
                     })
                 }
             case .failed:
+                remote.stateUpdateHandler = nil
                 if once.tryClaim() {
                     remote.cancel()
                     self.sendErrorAndClose(client, status: "502 Bad Gateway")

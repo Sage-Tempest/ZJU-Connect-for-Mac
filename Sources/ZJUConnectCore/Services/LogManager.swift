@@ -14,26 +14,44 @@ public struct LogEntry: Identifiable, Equatable, Sendable {
 public final class LogManager: ObservableObject {
     @Published public private(set) var entries: [LogEntry] = []
     @Published public private(set) var lastEntryID: UInt64 = 0
-    public let logFileURL: URL
+    public private(set) var logFileURL: URL
 
-    private let maxEntries = 2000
+    public let maxEntries: Int
+    public let maxFileBytes: UInt64
+    public let maxRetainedFiles: Int
+    public let maxTotalDiskBytes: UInt64
+    public let maxLineLength: Int
+
+    private let logsDirectory: URL
     private var nextID: UInt64 = 1
+    private var currentFileBytes: UInt64 = 0
     private var fileHandle: FileHandle?
     private let timestampFormatter: DateFormatter
 
-    public init() {
-        let fileFormatter = DateFormatter()
-        fileFormatter.dateFormat = "yyyyMMdd_HHmmss"
-        let filename = "log_\(fileFormatter.string(from: Date())).log"
-        self.logFileURL = BinaryLocator.logsDirectory.appendingPathComponent(filename)
+    public init(
+        logsDirectory: URL = BinaryLocator.logsDirectory,
+        maxEntries: Int = 2000,
+        maxFileBytes: UInt64 = 5 * 1024 * 1024,       // 5 MB per active log file
+        maxRetainedFiles: Int = 10,                   // keep at most 10 files
+        maxTotalDiskBytes: UInt64 = 20 * 1024 * 1024, // 20 MB total disk cap
+        maxLineLength: Int = 4096
+    ) {
+        self.logsDirectory = logsDirectory
+        self.maxEntries = maxEntries
+        self.maxFileBytes = maxFileBytes
+        self.maxRetainedFiles = maxRetainedFiles
+        self.maxTotalDiskBytes = maxTotalDiskBytes
+        self.maxLineLength = maxLineLength
+
+        try? FileManager.default.createDirectory(at: logsDirectory, withIntermediateDirectories: true)
 
         let tsFormatter = DateFormatter()
         tsFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         self.timestampFormatter = tsFormatter
 
-        FileManager.default.createFile(atPath: logFileURL.path, contents: nil)
-        self.fileHandle = try? FileHandle(forWritingTo: logFileURL)
-        _ = try? self.fileHandle?.seekToEnd()
+        self.logFileURL = Self.makeLogFileURL(in: logsDirectory)
+        openNewLogFile(at: self.logFileURL)
+        pruneOldLogs()
     }
 
     public var fullLogText: String {
@@ -46,20 +64,28 @@ public final class LogManager: ObservableObject {
         guard !normalized.isEmpty else { return }
 
         let lines = normalized.components(separatedBy: "\n")
-        for line in lines {
+        for rawLine in lines {
+            let safeLine: String
+            if rawLine.count > maxLineLength {
+                safeLine = String(rawLine.prefix(maxLineLength)) + "... [truncated]"
+            } else {
+                safeLine = rawLine
+            }
+
             let formatted: String
             if showTimestamp {
-                formatted = "\(timestampFormatter.string(from: Date())) \(line)"
+                formatted = "\(timestampFormatter.string(from: Date())) \(safeLine)"
             } else {
-                formatted = line
+                formatted = safeLine
             }
+
             let entry = LogEntry(id: nextID, text: formatted)
             nextID += 1
             entries.append(entry)
             lastEntryID = entry.id
 
             if let data = (formatted + "\n").data(using: .utf8) {
-                try? fileHandle?.write(contentsOf: data)
+                writeDataWithRotation(data)
             }
         }
 
@@ -79,6 +105,90 @@ public final class LogManager: ObservableObject {
             try FileManager.default.removeItem(at: destinationURL)
         }
         try FileManager.default.copyItem(at: logFileURL, to: destinationURL)
+    }
+
+    private func writeDataWithRotation(_ data: Data) {
+        if currentFileBytes + UInt64(data.count) > maxFileBytes {
+            rotateLogFile()
+        }
+        try? fileHandle?.write(contentsOf: data)
+        currentFileBytes += UInt64(data.count)
+    }
+
+    private func rotateLogFile() {
+        try? fileHandle?.synchronize()
+        try? fileHandle?.close()
+        fileHandle = nil
+
+        let nextURL = Self.makeLogFileURL(in: logsDirectory, avoiding: logFileURL)
+        self.logFileURL = nextURL
+        openNewLogFile(at: nextURL)
+        pruneOldLogs()
+    }
+
+    private func openNewLogFile(at url: URL) {
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        self.fileHandle = try? FileHandle(forWritingTo: url)
+        _ = try? self.fileHandle?.seekToEnd()
+        self.currentFileBytes = 0
+    }
+
+    public func pruneOldLogs() {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: logsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        let logFiles = urls.filter { $0.pathExtension == "log" }
+        struct FileMeta {
+            let url: URL
+            let modified: Date
+            let size: UInt64
+        }
+
+        var metas: [FileMeta] = logFiles.map { url in
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let mod = values?.contentModificationDate ?? .distantPast
+            let sz = UInt64(max(0, values?.fileSize ?? 0))
+            return FileMeta(url: url, modified: mod, size: sz)
+        }
+
+        // Sort newest first
+        metas.sort { $0.modified > $1.modified }
+
+        var keptCount = 0
+        var keptBytes: UInt64 = 0
+
+        for meta in metas {
+            // Always keep the currently active log file
+            if meta.url.standardizedFileURL == logFileURL.standardizedFileURL {
+                keptCount += 1
+                keptBytes += meta.size
+                continue
+            }
+
+            let overCount = keptCount >= maxRetainedFiles
+            let overBytes = keptBytes + meta.size > maxTotalDiskBytes
+            if overCount || overBytes {
+                try? fm.removeItem(at: meta.url)
+            } else {
+                keptCount += 1
+                keptBytes += meta.size
+            }
+        }
+    }
+
+    private static func makeLogFileURL(in directory: URL, avoiding previous: URL? = nil) -> URL {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        let baseName = "log_\(formatter.string(from: Date()))"
+        var candidate = directory.appendingPathComponent("\(baseName).log")
+        if let previous, candidate.standardizedFileURL == previous.standardizedFileURL {
+            candidate = directory.appendingPathComponent("\(baseName)_\(UUID().uuidString.prefix(4)).log")
+        }
+        return candidate
     }
 
     deinit {
