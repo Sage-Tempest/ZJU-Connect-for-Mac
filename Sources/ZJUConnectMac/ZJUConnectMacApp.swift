@@ -72,13 +72,19 @@ struct ZJUConnectMacApp: App {
                 }
             }
             CommandGroup(replacing: .help) {
-                Button("清除系统代理") {
+                Button("使用指南...") {
                     appDelegate.showMainWindow()
-                    appDelegate.appState.showClearProxyConfirm = true
+                    appDelegate.appState.showGuide = true
                 }
+                .keyboardShortcut("/", modifiers: [.command, .shift])
+
                 Button("网络诊断") {
                     appDelegate.showMainWindow()
                     Task { await appDelegate.appState.runNetworkDiagnosis() }
+                }
+                Button("清除系统代理") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.showClearProxyConfirm = true
                 }
                 Divider()
                 Button("关于本软件") {
@@ -253,6 +259,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let guideItem = NSMenuItem(title: "使用指南...", action: #selector(menuOpenGuide), keyEquivalent: "")
+        guideItem.target = self
+        menu.addItem(guideItem)
+
         let diagItem = NSMenuItem(title: "网络诊断", action: #selector(menuOpenDiagnosis), keyEquivalent: "")
         diagItem.target = self
         menu.addItem(diagItem)
@@ -273,6 +283,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuOpenSettings() {
         showMainWindow()
         appState.showSettings = true
+    }
+
+    @objc private func menuOpenGuide() {
+        showMainWindow()
+        appState.showGuide = true
     }
 
     @objc private func menuOpenDiagnosis() {

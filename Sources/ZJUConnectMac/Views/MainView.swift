@@ -80,6 +80,9 @@ public struct MainView: View {
         .sheet(isPresented: $appState.showDiagnosis) {
             DiagnosisSheet(appState: appState)
         }
+        .sheet(isPresented: $appState.showGuide) {
+            GuideSheet(appState: appState)
+        }
         .sheet(isPresented: $appState.showAbout) {
             AboutSheet()
         }
@@ -210,31 +213,19 @@ public struct MainView: View {
 
                 Spacer()
 
-                HStack(spacing: 6) {
-                    toolbarGlassIconButton(
-                        systemName: "terminal",
-                        help: appState.showLogDrawer ? "收起运行日志" : "展开运行日志",
-                        isActive: appState.showLogDrawer
-                    ) {
-                        appState.showLogDrawer.toggle()
-                    }
-
-                    toolbarGlassIconButton(
-                        systemName: "stethoscope",
-                        help: "网络诊断",
-                        isActive: false
-                    ) {
-                        Task { await appState.runNetworkDiagnosis() }
-                    }
-
-                    toolbarGlassIconButton(
-                        systemName: "gearshape",
-                        help: "设置 (⌘,)",
-                        isActive: false
-                    ) {
-                        appState.showSettings = true
-                    }
+                // Live network environment pill in header (clean, readable, no mystery icons)
+                HStack(spacing: 5) {
+                    Image(systemName: appState.lastDetectResult.isZjuNet ? "building.columns.fill" : "globe")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(appState.lastDetectResult.isZjuNet ? .green : .secondary)
+                    Text(networkEnvironmentBadge)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .liquidGlassCapsule()
             }
             .padding(.top, 28)
 
@@ -369,20 +360,13 @@ public struct MainView: View {
 
             Spacer(minLength: 0)
 
-            // Subtle Footer Bar
-            HStack {
-                HStack(spacing: 5) {
-                    Image(systemName: appState.lastDetectResult.isZjuNet ? "building.columns.fill" : "globe")
-                        .font(.caption2)
-                        .foregroundStyle(appState.lastDetectResult.isZjuNet ? .green : .secondary)
-                    Text(networkEnvironmentBadge)
+            // Optional terminal proxy shortcut bar in RVPN mode
+            if appState.mode == .rvpn {
+                HStack {
+                    Text("终端快捷代理")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                if appState.mode == .rvpn {
+                    Spacer()
                     Button {
                         appState.copyTerminalProxyCommand()
                         uiModel.copiedProxyToast = true
@@ -391,17 +375,56 @@ public struct MainView: View {
                         }
                     } label: {
                         Label(
-                            uiModel.copiedProxyToast ? "已复制终端命令" : "复制终端代理",
-                            systemImage: uiModel.copiedProxyToast ? "checkmark" : "apple.terminal"
+                            uiModel.copiedProxyToast ? "已复制 export 命令" : "复制终端代理命令",
+                            systemImage: uiModel.copiedProxyToast ? "checkmark.circle.fill" : "apple.terminal"
                         )
                         .font(.caption2.weight(.medium))
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(uiModel.copiedProxyToast ? .green : .secondary)
+                    .foregroundStyle(uiModel.copiedProxyToast ? .green : Color.accentColor)
                     .help("复制 export http_proxy / https_proxy / all_proxy 命令到剪贴板")
                 }
+                .padding(.horizontal, 6)
             }
-            .padding(.horizontal, 4)
+
+            // Labeled Liquid Glass Bottom Dock (every button has both icon & clear text label)
+            HStack(spacing: 8) {
+                dockGlassButton(
+                    title: "日志",
+                    systemName: "terminal",
+                    isActive: appState.showLogDrawer,
+                    help: appState.showLogDrawer ? "收起运行日志 (⌘L)" : "展开运行日志 (⌘L)"
+                ) {
+                    appState.showLogDrawer.toggle()
+                }
+
+                dockGlassButton(
+                    title: "诊断",
+                    systemName: "stethoscope",
+                    isActive: false,
+                    help: "检测本机网络环境与生成诊断二维码"
+                ) {
+                    Task { await appState.runNetworkDiagnosis() }
+                }
+
+                dockGlassButton(
+                    title: "指南",
+                    systemName: "book.pages",
+                    isActive: false,
+                    help: "查看新手引导与 Clash / TUN / L2TP 使用说明"
+                ) {
+                    appState.showGuide = true
+                }
+
+                dockGlassButton(
+                    title: "设置",
+                    systemName: "gearshape",
+                    isActive: false,
+                    help: "打开账号、RVPN 与代理共存设置 (⌘,)"
+                ) {
+                    appState.showSettings = true
+                }
+            }
             .padding(.bottom, 2)
         }
         .padding(.horizontal, 18)
@@ -594,18 +617,24 @@ public struct MainView: View {
 
     // MARK: - Small UI Helpers
 
-    private func toolbarGlassIconButton(
+    private func dockGlassButton(
+        title: String,
         systemName: String,
-        help: String,
         isActive: Bool,
+        help: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 28, height: 28)
-                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
-                .liquidGlassCapsule(tint: isActive ? .accentColor : nil, interactive: true)
+            HStack(spacing: 5) {
+                Image(systemName: systemName)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+            .liquidGlassCapsule(tint: isActive ? .accentColor : nil, interactive: true)
         }
         .buttonStyle(.plain)
         .help(help)
@@ -741,7 +770,7 @@ private struct LogDrawerView: View {
     var body: some View {
         let displayed = filteredEntries
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Label("运行日志", systemImage: "terminal")
                     .font(.subheadline.weight(.semibold))
 
@@ -750,34 +779,41 @@ private struct LogDrawerView: View {
                 Button {
                     model.autoScrollEnabled.toggle()
                 } label: {
-                    Image(systemName: model.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle")
-                        .foregroundStyle(model.autoScrollEnabled ? Color.accentColor : Color.secondary)
+                    Label(
+                        model.autoScrollEnabled ? "滚动" : "已暂停",
+                        systemImage: model.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle"
+                    )
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(model.autoScrollEnabled ? Color.accentColor : Color.secondary)
                 }
-                .buttonStyle(.borderless)
+                .liquidGlassButton()
+                .controlSize(.small)
                 .help(model.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
 
                 Button {
                     logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
                 } label: {
-                    Image(systemName: "trash")
+                    Label("清空", systemImage: "trash")
+                        .font(.caption2)
                 }
-                .buttonStyle(.borderless)
-                .help("清空当前日志")
+                .liquidGlassButton()
+                .controlSize(.small)
 
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(logManager.fullLogText, forType: .string)
                 } label: {
-                    Image(systemName: "doc.on.doc")
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption2)
                 }
-                .buttonStyle(.borderless)
-                .help("复制全部日志")
+                .liquidGlassButton()
+                .controlSize(.small)
 
                 Button {
                     onExport()
                 } label: {
                     Label("导出", systemImage: "square.and.arrow.up")
-                        .font(.caption)
+                        .font(.caption2)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
