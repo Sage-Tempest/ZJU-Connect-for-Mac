@@ -25,15 +25,28 @@ public enum NetworkDetectorService {
                 result.isZjuDnsCorrect = true
             }
         } else {
-            // Off-campus DNS servers often drop/time out internal-only dns1.zju.edu.cn;
-            // verify default DNS health against a public campus domain using macOS resolver.
-            let publicDnsOut = await ShellRunner.run(
+            // Check macOS mDNSResponder directly (covers scoped VPN / per-domain resolvers
+            // that /usr/bin/nslookup's /etc/resolv.conf reader misses).
+            let scopedZjuDns = await ShellRunner.run(
                 executablePath: "/usr/bin/dscacheutil",
-                arguments: ["-q", "host", "-a", "name", "www.zju.edu.cn"],
+                arguments: ["-q", "host", "-a", "name", "dns1.zju.edu.cn"],
                 timeoutSeconds: 3
             )
-            if publicDnsOut.exitCode == 0 && publicDnsOut.stdout.contains("ip_address:") {
+            if scopedZjuDns.exitCode == 0 && scopedZjuDns.stdout.contains("ip_address: 10.") {
                 result.isDefaultDnsAvailable = true
+                result.isZjuNet = true
+                result.isZjuDnsCorrect = true
+            } else {
+                // Off-campus DNS servers often drop/time out internal-only dns1.zju.edu.cn;
+                // verify default DNS health against a public campus domain using macOS resolver.
+                let publicDnsOut = await ShellRunner.run(
+                    executablePath: "/usr/bin/dscacheutil",
+                    arguments: ["-q", "host", "-a", "name", "www.zju.edu.cn"],
+                    timeoutSeconds: 3
+                )
+                if publicDnsOut.exitCode == 0 && publicDnsOut.stdout.contains("ip_address:") {
+                    result.isDefaultDnsAvailable = true
+                }
             }
         }
 
@@ -64,17 +77,47 @@ public enum NetworkDetectorService {
             result.isZjuNet = true
         }
 
-        // 4. Detect ZJU Wired LAN (Ethernet interface with 10.* IP and 10.* router)
+        // 4. Detect ZJU Wired LAN (any active wired Ethernet / USB-C dock en* interface with 10.* IP and 10.* router).
+        // On Apple Silicon macOS, USB-C hubs (e.g. Lenovo/Belkin/CalDigit) may appear in `-listnetworkserviceorder`
+        // and `getifaddrs` even when omitted or branded generically in `-listallhardwareports`.
         let ports = await NetworkInterfaceService.listHardwarePorts()
         let ipMap = NetworkInterfaceService.activeIPv4Map()
         let serviceMap = await mapDevicesToNetworkServices()
 
+        var excludedDevices = Set<String>()
+        for port in ports where port.isExcludedVirtualOrWireless {
+            excludedDevices.insert(port.device)
+        }
+        for (device, svcName) in serviceMap {
+            let lower = svcName.lowercased()
+            if lower.contains("wi-fi") || lower.contains("wifi") || lower.contains("airport")
+                || lower.contains("无线局域网") || lower.contains("bluetooth") || lower.contains("蓝牙")
+                || lower.contains("thunderbolt bridge") || lower.contains("雷雳网桥")
+                || lower.contains("iphone") || lower.contains("ipad") {
+                excludedDevices.insert(device)
+            }
+        }
+
+        // Prioritize known Ethernet ports first, then fall back to any other active non-excluded en* interface.
+        var candidateDevices: [String] = []
         for port in ports where port.isEthernet {
-            guard let ip = ipMap[port.device], ip.hasPrefix("10.") else { continue }
-            if let router = await getRouterForDevice(port.device), router.hasPrefix("10.") {
+            if !excludedDevices.contains(port.device) && !candidateDevices.contains(port.device) {
+                candidateDevices.append(port.device)
+            }
+        }
+        for device in ipMap.keys.sorted() where device.hasPrefix("en") {
+            if !excludedDevices.contains(device) && !candidateDevices.contains(device) {
+                candidateDevices.append(device)
+            }
+        }
+
+        for device in candidateDevices {
+            guard let ip = ipMap[device], ip.hasPrefix("10.") else { continue }
+            if let router = await getRouterForDevice(device), router.hasPrefix("10.") {
                 result.isZjuLan = true
                 result.zjuLanGateway = router
-                result.zjuLanServiceName = serviceMap[port.device] ?? port.hardwarePort
+                let fallbackPortName = ports.first(where: { $0.device == device })?.hardwarePort ?? device
+                result.zjuLanServiceName = serviceMap[device] ?? fallbackPortName
                 result.isZjuNet = true
                 break
             }
@@ -132,9 +175,15 @@ public enum NetworkDetectorService {
             arguments: ["-rn", "-f", "inet"],
             timeoutSeconds: 2
         )
-        for line in netstat.stdout.components(separatedBy: .newlines) {
+        return parseDefaultRouterFromNetstat(netstat.stdout, device: bsdDevice)
+    }
+
+    /// Parses macOS `netstat -rn -f inet` output (`Destination Gateway Flags Netif [Expire]`).
+    /// Uses `cols[3]` (Netif) rather than `cols.last` so rows with an optional `Expire` column still match.
+    public static func parseDefaultRouterFromNetstat(_ output: String, device: String) -> String? {
+        for line in output.components(separatedBy: .newlines) {
             let cols = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            if cols.count >= 4, cols[0] == "default", cols.last == bsdDevice, AppSettings.isValidIPv4(cols[1]) {
+            if cols.count >= 4, cols[0] == "default", cols[3] == device, AppSettings.isValidIPv4(cols[1]) {
                 return cols[1]
             }
         }

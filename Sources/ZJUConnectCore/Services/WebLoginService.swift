@@ -24,7 +24,8 @@ public enum WebLoginService {
                 "-i", ipArg,
                 "--url", portalURL
             ],
-            timeoutSeconds: 20
+            timeoutSeconds: 20,
+            stripProxyEnvironment: true
         )
 
         let text = output.combined.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,9 +68,17 @@ public enum WebLoginService {
                 "-i", ipArg,
                 "--url", portalURL
             ],
-            timeoutSeconds: 20
+            timeoutSeconds: 20,
+            stripProxyEnvironment: true
         )
         let text = output.combined.trimmingCharacters(in: .whitespacesAndNewlines)
-        return WebLoginResult(success: output.exitCode == 0, rawOutput: text, friendlyMessage: "注销成功！")
+        let hasPythonError = text.contains("Traceback (most recent call last)")
+            || text.contains("ConnectionError")
+            || text.contains("Timeout")
+        let ok = (output.exitCode == 0) && !hasPythonError
+        let friendly = ok
+            ? "注销成功！"
+            : "注销请求失败（退出码 \(output.exitCode)），请检查当前是否连接在校园网认证网络下。"
+        return WebLoginResult(success: ok, rawOutput: text, friendlyMessage: friendly)
     }
 }

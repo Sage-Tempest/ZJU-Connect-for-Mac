@@ -732,4 +732,139 @@ struct CoreTests {
 
         #expect(response.contains("AFTER_HALF_CLOSE:HALF_CLOSE_BODY"))
     }
+
+    @Test("macOS netstat default router parser handles optional Expire column and scoped routes")
+    func macOSNetstatRouterParsing() {
+        let sample = """
+        Routing tables
+
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            192.168.31.1       UGScg                 en0
+        default            10.180.0.1         UGScIg                en5   1163
+        default            10.200.0.1         UGScIg                en6      !
+        10.180.0/24        link#15            UCS                   en5      !
+        """
+        #expect(NetworkDetectorService.parseDefaultRouterFromNetstat(sample, device: "en0") == "192.168.31.1")
+        #expect(NetworkDetectorService.parseDefaultRouterFromNetstat(sample, device: "en5") == "10.180.0.1")
+        #expect(NetworkDetectorService.parseDefaultRouterFromNetstat(sample, device: "en6") == "10.200.0.1")
+        #expect(NetworkDetectorService.parseDefaultRouterFromNetstat(sample, device: "en9") == nil)
+    }
+
+    @Test("SystemProxyService parses PAC block and decodes legacy ServiceProxyState without PAC fields")
+    func pacParsingAndLegacyProxySnapshotDecode() throws {
+        let pacOut = """
+        URL: http://127.0.0.1:7897/proxy.pac
+        Enabled: Yes
+        """
+        let pac = SystemProxyService.parseAutoProxyBlock(pacOut)
+        #expect(pac.enabled == true)
+        #expect(pac.url == "http://127.0.0.1:7897/proxy.pac")
+
+        let offOut = "URL: (null)\nEnabled: No\n"
+        #expect(SystemProxyService.parseAutoProxyBlock(offOut).enabled == false)
+
+        // Legacy v2.0.4 proxy_backup.json without autoProxyEnabled / autoProxyURL
+        let legacyJSON = """
+        {"serviceName":"Wi-Fi","httpEnabled":true,"httpServer":"127.0.0.1","httpPort":7897,"httpsEnabled":true,"httpsServer":"127.0.0.1","httpsPort":7897,"socksEnabled":false,"socksServer":"","socksPort":0,"bypassDomains":["localhost"]}
+        """
+        let decoded = try JSONDecoder().decode(ServiceProxyState.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.httpPort == 7897)
+        #expect(decoded.autoProxyEnabled == false)
+        #expect(decoded.autoProxyURL == "")
+    }
+
+    @Test("Non-TUN ZjuConnectController drains tail pipe output before emitting .finished")
+    func nonTunDrainsTailOutputBeforeFinished() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zjuconnect-tail-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockBin = tempDir.appendingPathComponent("fast-fail.sh")
+        let script = """
+        #!/bin/zsh
+        echo "Login FAILED: invalid credentials"
+        exit 1
+        """
+        try script.write(to: mockBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockBin.path)
+
+        let controller = ZjuConnectController()
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var events: [ZjuConnectEvent] = []
+            func append(_ e: ZjuConnectEvent) { lock.withLock { events.append(e) } }
+            func all() -> [ZjuConnectEvent] { lock.withLock { events } }
+        }
+        let rec = Recorder()
+        controller.onEvent = { _, ev in rec.append(ev) }
+
+        let opts = ZjuConnectLaunchOptions(protocolName: "atrust", username: "u", password: "p", tunMode: false)
+        try await controller.start(binaryURL: mockBin, options: opts)
+
+        for _ in 0..<40 {
+            if rec.all().contains(where: { if case .finished = $0 { return true }; return false }) {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let events = rec.all()
+        #expect(events.contains(.loginFailed))
+        #expect(events.contains(.finished(1)))
+        let loginFailIdx = try #require(events.firstIndex(of: .loginFailed))
+        let finishedIdx = try #require(events.firstIndex(of: .finished(1)))
+        #expect(loginFailIdx < finishedIdx)
+    }
+
+    @Test("ShellRunner stripProxyEnvironment neutralizes proxy env vars for weblogin")
+    func stripProxyEnvironment() async {
+        let out = await ShellRunner.run(
+            executablePath: "/bin/zsh",
+            arguments: ["-c", "echo \"NP=$NO_PROXY|np=$no_proxy|HP=$http_proxy|HPS=$HTTPS_PROXY\""],
+            timeoutSeconds: 5,
+            environmentOverrides: nil,
+            stripProxyEnvironment: true
+        )
+        #expect(out.exitCode == 0)
+        #expect(out.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "NP=*|np=*|HP=|HPS=")
+    }
+
+    @Test("AutoStartService handles DMG/AppTranslocation paths and BinaryLocator recovers read-only files")
+    func autoStartPathResolutionAndWritableRecovery() throws {
+        let dmgWithApp = AutoStartService.resolveLaunchExecutablePath(
+            currentExecPath: "/Volumes/ZJU Connect for Mac/ZJU Connect for Mac.app/Contents/MacOS/ZJUConnectMac",
+            applicationsExists: true
+        )
+        #expect(dmgWithApp.path == "/Applications/ZJU Connect for Mac.app/Contents/MacOS/ZJUConnectMac")
+        #expect(dmgWithApp.isEphemeralWarning == false)
+
+        let translocatedNoApp = AutoStartService.resolveLaunchExecutablePath(
+            currentExecPath: "/private/var/folders/xx/AppTranslocation/ABC/d/ZJU Connect for Mac.app/Contents/MacOS/ZJUConnectMac",
+            applicationsExists: false
+        )
+        #expect(translocatedNoApp.isEphemeralWarning == true)
+
+        let normalApp = AutoStartService.resolveLaunchExecutablePath(
+            currentExecPath: "/Applications/ZJU Connect for Mac.app/Contents/MacOS/ZJUConnectMac",
+            applicationsExists: true
+        )
+        #expect(normalApp.isEphemeralWarning == false)
+
+        // Verify read-only file inside user-owned dir is recreated as writable with contents preserved
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zjuconnect-perm-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let target = tempDir.appendingPathComponent("client_data.json")
+        try Data("{\"device\":\"ok\"}".utf8).write(to: target)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: target.path)
+        #expect(FileManager.default.isWritableFile(atPath: target.path) == false)
+
+        BinaryLocator.ensureUserWritableFile(at: target)
+        #expect(FileManager.default.isWritableFile(atPath: target.path) == true)
+        let restored = try String(contentsOf: target, encoding: .utf8)
+        #expect(restored == "{\"device\":\"ok\"}")
+    }
 }

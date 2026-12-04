@@ -27,13 +27,35 @@ public enum ShellRunner {
     public static func run(
         executablePath: String,
         arguments: [String] = [],
-        timeoutSeconds: Double? = nil
+        timeoutSeconds: Double? = nil,
+        environmentOverrides: [String: String]? = nil,
+        stripProxyEnvironment: Bool = false
     ) async -> CommandOutput {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: executablePath)
                 process.arguments = arguments
+
+                if stripProxyEnvironment || environmentOverrides != nil {
+                    var env = ProcessInfo.processInfo.environment
+                    if stripProxyEnvironment {
+                        for key in [
+                            "http_proxy", "https_proxy", "all_proxy", "ftp_proxy",
+                            "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY"
+                        ] {
+                            env.removeValue(forKey: key)
+                        }
+                        env["NO_PROXY"] = "*"
+                        env["no_proxy"] = "*"
+                    }
+                    if let overrides = environmentOverrides {
+                        for (k, v) in overrides {
+                            env[k] = v
+                        }
+                    }
+                    process.environment = env
+                }
 
                 let outPipe = Pipe()
                 let errPipe = Pipe()
@@ -239,6 +261,9 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
                 NSLocalizedDescriptionKey: "无法打开 IPC 通道"
             ])
         }
+        // Prevent SIGPIPE from killing the host process if child exits mid-write on Darwin
+        _ = fcntl(inFD, F_SETNOSIGPIPE, 1)
+        _ = fcntl(cmdFD, F_SETNOSIGPIPE, 1)
 
         lock.withLock {
             self.stdinWriteFD = inFD

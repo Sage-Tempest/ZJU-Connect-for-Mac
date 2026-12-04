@@ -12,10 +12,59 @@ public struct ServiceProxyState: Codable, Equatable, Sendable {
     public var socksEnabled: Bool
     public var socksServer: String
     public var socksPort: Int
+    public var autoProxyEnabled: Bool
+    public var autoProxyURL: String
     public var bypassDomains: [String]
 
+    public init(
+        serviceName: String,
+        httpEnabled: Bool,
+        httpServer: String,
+        httpPort: Int,
+        httpsEnabled: Bool,
+        httpsServer: String,
+        httpsPort: Int,
+        socksEnabled: Bool,
+        socksServer: String,
+        socksPort: Int,
+        autoProxyEnabled: Bool = false,
+        autoProxyURL: String = "",
+        bypassDomains: [String]
+    ) {
+        self.serviceName = serviceName
+        self.httpEnabled = httpEnabled
+        self.httpServer = httpServer
+        self.httpPort = httpPort
+        self.httpsEnabled = httpsEnabled
+        self.httpsServer = httpsServer
+        self.httpsPort = httpsPort
+        self.socksEnabled = socksEnabled
+        self.socksServer = socksServer
+        self.socksPort = socksPort
+        self.autoProxyEnabled = autoProxyEnabled
+        self.autoProxyURL = autoProxyURL
+        self.bypassDomains = bypassDomains
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        serviceName = try c.decode(String.self, forKey: .serviceName)
+        httpEnabled = try c.decodeIfPresent(Bool.self, forKey: .httpEnabled) ?? false
+        httpServer = try c.decodeIfPresent(String.self, forKey: .httpServer) ?? ""
+        httpPort = try c.decodeIfPresent(Int.self, forKey: .httpPort) ?? 0
+        httpsEnabled = try c.decodeIfPresent(Bool.self, forKey: .httpsEnabled) ?? false
+        httpsServer = try c.decodeIfPresent(String.self, forKey: .httpsServer) ?? ""
+        httpsPort = try c.decodeIfPresent(Int.self, forKey: .httpsPort) ?? 0
+        socksEnabled = try c.decodeIfPresent(Bool.self, forKey: .socksEnabled) ?? false
+        socksServer = try c.decodeIfPresent(String.self, forKey: .socksServer) ?? ""
+        socksPort = try c.decodeIfPresent(Int.self, forKey: .socksPort) ?? 0
+        autoProxyEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoProxyEnabled) ?? false
+        autoProxyURL = try c.decodeIfPresent(String.self, forKey: .autoProxyURL) ?? ""
+        bypassDomains = try c.decodeIfPresent([String].self, forKey: .bypassDomains) ?? []
+    }
+
     public var hasAnyProxyEnabled: Bool {
-        httpEnabled || httpsEnabled || socksEnabled
+        httpEnabled || httpsEnabled || socksEnabled || autoProxyEnabled
     }
 
     public var summaryDescription: String? {
@@ -27,6 +76,9 @@ public struct ServiceProxyState: Codable, Equatable, Sendable {
         }
         if socksEnabled && !socksServer.isEmpty && socksPort > 0 {
             return "socks5://\(socksServer):\(socksPort)"
+        }
+        if autoProxyEnabled && !autoProxyURL.isEmpty {
+            return "PAC (\(autoProxyURL))"
         }
         return nil
     }
@@ -77,7 +129,8 @@ public enum SystemProxyService {
         let httpEnabled = (proxies[kSCPropNetProxiesHTTPEnable as String] as? Int ?? 0) == 1
         let httpsEnabled = (proxies[kSCPropNetProxiesHTTPSEnable as String] as? Int ?? 0) == 1
         let socksEnabled = (proxies[kSCPropNetProxiesSOCKSEnable as String] as? Int ?? 0) == 1
-        return httpEnabled || httpsEnabled || socksEnabled
+        let pacEnabled = (proxies[kSCPropNetProxiesProxyAutoConfigEnable as String] as? Int ?? 0) == 1
+        return httpEnabled || httpsEnabled || socksEnabled || pacEnabled
     }
 
     /// Common local HTTP proxy ports used by Clash Verge / Mihomo / ClashX / Surge / v2rayA etc.
@@ -210,6 +263,20 @@ public enum SystemProxyService {
         return (enabled, server, port)
     }
 
+    public static func parseAutoProxyBlock(_ stdout: String) -> (enabled: Bool, url: String) {
+        var enabled = false
+        var url = ""
+        for rawLine in stdout.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("Enabled:") {
+                enabled = line.replacingOccurrences(of: "Enabled:", with: "").trimmingCharacters(in: .whitespaces).lowercased() == "yes"
+            } else if line.hasPrefix("URL:") {
+                url = line.replacingOccurrences(of: "URL:", with: "").trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return (enabled, url)
+    }
+
     public static func parseBypassDomains(_ stdout: String) -> [String] {
         let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.contains("There aren't any bypass domains") {
@@ -229,11 +296,13 @@ public enum SystemProxyService {
             let httpOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getwebproxy", service])
             let httpsOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getsecurewebproxy", service])
             let socksOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getsocksfirewallproxy", service])
+            let pacOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getautoproxyurl", service])
             let bypassOut = await ShellRunner.run(executablePath: "/usr/sbin/networksetup", arguments: ["-getproxybypassdomains", service])
 
             let http = parseProxyBlock(httpOut.stdout)
             let https = parseProxyBlock(httpsOut.stdout)
             let socks = parseProxyBlock(socksOut.stdout)
+            let pac = parseAutoProxyBlock(pacOut.stdout)
             let bypass = parseBypassDomains(bypassOut.stdout)
 
             states.append(ServiceProxyState(
@@ -247,6 +316,8 @@ public enum SystemProxyService {
                 socksEnabled: socks.enabled,
                 socksServer: socks.server,
                 socksPort: socks.port,
+                autoProxyEnabled: pac.enabled,
+                autoProxyURL: pac.url,
                 bypassDomains: bypass
             ))
         }
@@ -281,7 +352,8 @@ public enum SystemProxyService {
             let httpIsOwnOrOff = !svc.httpEnabled || (isLocalhost(svc.httpServer) && svc.httpPort == ownHTTPPort)
             let httpsIsOwnOrOff = !svc.httpsEnabled || (isLocalhost(svc.httpsServer) && svc.httpsPort == ownHTTPPort)
             let socksIsOwnOrOff = !svc.socksEnabled || (isLocalhost(svc.socksServer) && svc.socksPort == ownSocksPort)
-            return httpIsOwnOrOff && httpsIsOwnOrOff && socksIsOwnOrOff
+            let pacIsOff = !svc.autoProxyEnabled
+            return httpIsOwnOrOff && httpsIsOwnOrOff && socksIsOwnOrOff && pacIsOff
         }
 
         if snapshot.hasAnyEnabledProxy && !isAlreadyOwnProxy {
@@ -310,6 +382,11 @@ public enum SystemProxyService {
                     arguments: ["-setsocksfirewallproxy", service, "127.0.0.1", String(socks5Port)]
                 )
             }
+            // Disable PAC auto-proxy while ZJU Connect owns the system proxy so stale PAC rules don't override us
+            _ = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setautoproxystate", service, "off"]
+            )
             _ = await ShellRunner.run(
                 executablePath: "/usr/sbin/networksetup",
                 arguments: ["-setproxybypassdomains", service] + bypassDomains
@@ -360,6 +437,17 @@ public enum SystemProxyService {
             }
             if svc.socksEnabled && !svc.socksServer.isEmpty && svc.socksPort > 0 {
                 if UpstreamProxyRelay.probeTCPSync(host: svc.socksServer, port: UInt16(svc.socksPort), timeoutMs: 200) {
+                    return true
+                }
+            }
+            if svc.autoProxyEnabled && !svc.autoProxyURL.isEmpty {
+                if let pacURL = URL(string: svc.autoProxyURL),
+                   let host = pacURL.host, !host.isEmpty {
+                    let port = UInt16(pacURL.port ?? (pacURL.scheme?.lowercased() == "https" ? 443 : 80))
+                    if !isLocalhost(host) || UpstreamProxyRelay.probeTCPSync(host: host, port: port, timeoutMs: 200) {
+                        return true
+                    }
+                } else {
                     return true
                 }
             }
@@ -416,6 +504,18 @@ public enum SystemProxyService {
                     _ = await ShellRunner.run(
                         executablePath: "/usr/sbin/networksetup",
                         arguments: ["-setsocksfirewallproxystate", svc.serviceName, "off"]
+                    )
+                }
+
+                if svc.autoProxyEnabled && !svc.autoProxyURL.isEmpty {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setautoproxyurl", svc.serviceName, svc.autoProxyURL]
+                    )
+                } else {
+                    _ = await ShellRunner.run(
+                        executablePath: "/usr/sbin/networksetup",
+                        arguments: ["-setautoproxystate", svc.serviceName, "off"]
                     )
                 }
 
@@ -478,6 +578,10 @@ public enum SystemProxyService {
                 executablePath: "/usr/sbin/networksetup",
                 arguments: ["-setsocksfirewallproxystate", service, "off"]
             )
+            _ = await ShellRunner.run(
+                executablePath: "/usr/sbin/networksetup",
+                arguments: ["-setautoproxystate", service, "off"]
+            )
         }
     }
 
@@ -506,6 +610,12 @@ public enum SystemProxyService {
                     runNetworksetupSync(["-setsocksfirewallproxystate", svc.serviceName, "off"])
                 }
 
+                if svc.autoProxyEnabled && !svc.autoProxyURL.isEmpty {
+                    runNetworksetupSync(["-setautoproxyurl", svc.serviceName, svc.autoProxyURL])
+                } else {
+                    runNetworksetupSync(["-setautoproxystate", svc.serviceName, "off"])
+                }
+
                 let bypassArgs = svc.bypassDomains.isEmpty ? ["Empty"] : svc.bypassDomains
                 runNetworksetupSync(["-setproxybypassdomains", svc.serviceName] + bypassArgs)
             }
@@ -530,7 +640,7 @@ public enum SystemProxyService {
 
         let services = parseNetworkServices(String(data: data, encoding: .utf8) ?? "")
         for service in services {
-            for flag in ["-setwebproxystate", "-setsecurewebproxystate", "-setsocksfirewallproxystate"] {
+            for flag in ["-setwebproxystate", "-setsecurewebproxystate", "-setsocksfirewallproxystate", "-setautoproxystate"] {
                 runNetworksetupSync([flag, service, "off"])
             }
         }

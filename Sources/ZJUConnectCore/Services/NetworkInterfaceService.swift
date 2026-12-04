@@ -8,14 +8,38 @@ public struct HardwarePortInfo: Sendable {
 
     public var isWiFi: Bool {
         let lower = hardwarePort.lowercased()
-        return lower.contains("wi-fi") || lower.contains("airport") || lower.contains("wifi")
+        return lower.contains("wi-fi")
+            || lower.contains("airport")
+            || lower.contains("wifi")
+            || lower.contains("无线局域网")
+    }
+
+    public var isExcludedVirtualOrWireless: Bool {
+        let lower = hardwarePort.lowercased()
+        return isWiFi
+            || lower.contains("bluetooth")
+            || lower.contains("蓝牙")
+            || lower.contains("thunderbolt bridge")
+            || lower.contains("雷雳网桥")
+            || lower.contains("iphone")
+            || lower.contains("ipad")
     }
 
     public var isEthernet: Bool {
+        if isExcludedVirtualOrWireless { return false }
         let lower = hardwarePort.lowercased()
-        if isWiFi { return false }
-        if lower.contains("bluetooth") || lower.contains("thunderbolt bridge") { return false }
-        return lower.contains("ethernet") || lower.contains("lan") || lower.contains("usb") || lower.contains("以太网") || lower.contains("ax88") || lower.contains("rtl")
+        return lower.contains("ethernet")
+            || lower.contains("lan")
+            || lower.contains("usb")
+            || lower.contains("dock")
+            || lower.contains("hub")
+            || lower.contains("gbe")
+            || lower.contains("realtek")
+            || lower.contains("belkin")
+            || lower.contains("caldigit")
+            || lower.contains("以太网")
+            || lower.contains("ax88")
+            || lower.contains("rtl")
     }
 }
 

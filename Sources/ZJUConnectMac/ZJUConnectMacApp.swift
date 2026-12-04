@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Darwin
 import ZJUConnectCore
 
 @main
@@ -20,13 +21,13 @@ struct ZJUConnectMacApp: App {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 ZJU Connect for Mac") {
                     appDelegate.showMainWindow()
-                    appDelegate.appState.showAbout = true
+                    appDelegate.appState.presentAbout()
                 }
             }
             CommandGroup(replacing: .appSettings) {
                 Button("设置...") {
                     appDelegate.showMainWindow()
-                    appDelegate.appState.showSettings = true
+                    appDelegate.appState.presentSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
@@ -74,7 +75,7 @@ struct ZJUConnectMacApp: App {
             CommandGroup(replacing: .help) {
                 Button("使用指南...") {
                     appDelegate.showMainWindow()
-                    appDelegate.appState.showGuide = true
+                    appDelegate.appState.presentGuide()
                 }
                 .keyboardShortcut("/", modifiers: [.command, .shift])
 
@@ -89,7 +90,7 @@ struct ZJUConnectMacApp: App {
                 Divider()
                 Button("关于本软件") {
                     appDelegate.showMainWindow()
-                    appDelegate.appState.showAbout = true
+                    appDelegate.appState.presentAbout()
                 }
             }
         }
@@ -107,6 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var isQuitting = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Ignore SIGPIPE globally on macOS so writing to a closed subprocess pipe/FIFO
+        // (e.g. during rapid disconnect or challenge cancel) never terminates the GUI app.
+        signal(SIGPIPE, SIG_IGN)
         shouldStartMinimized = ProcessInfo.processInfo.arguments.contains("-s")
 
         // Enforce single instance
@@ -138,6 +142,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.showMainWindow()
+            }
+        }
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.appState.handleSystemDidWake()
             }
         }
 
@@ -283,12 +297,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func menuOpenSettings() {
         showMainWindow()
-        appState.showSettings = true
+        appState.presentSettings()
     }
 
     @objc private func menuOpenGuide() {
         showMainWindow()
-        appState.showGuide = true
+        appState.presentGuide()
     }
 
     @objc private func menuOpenDiagnosis() {

@@ -190,14 +190,22 @@ public enum L2TPService {
             return (false, startOut.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
-        // Poll connection state up to 15 seconds
-        for _ in 0..<30 {
+        // Poll connection state up to 15 seconds.
+        // Note: `scutil --nc start` is asynchronous on macOS; `status` may briefly stay
+        // `Disconnected` for 1-2s before transitioning to `Connecting`, so wait for either
+        // `Connecting` or a 3s grace period before treating `Disconnected` as a dial failure.
+        var sawConnecting = false
+        for attempt in 0..<30 {
             try? await Task.sleep(nanoseconds: 500_000_000)
             let state = await connectionState(vpnName: vpnName)
             if state == .connected {
                 return (true, "连接成功！")
             }
-            if state == .disconnected {
+            if state == .connecting {
+                sawConnecting = true
+                continue
+            }
+            if state == .disconnected && (sawConnecting || attempt >= 6) {
                 let hint = hasPPPNoIPSecOptions()
                     ? "L2TP 连接未能建立，请检查网络账号密码是否正确，以及当前是否处于浙大校园有线网环境。"
                     : "L2TP 连接未能建立，且未检测到 /etc/ppp/options 中的 l2tpnoipsec 配置。\n请使用顶部菜单「高级 -> 创建 L2TP VPN」自动写入配置后重试。"
@@ -258,11 +266,16 @@ public enum L2TPService {
         if let service = ethernetServiceName, !service.isEmpty {
             commands.append("/usr/sbin/networksetup -setadditionalroutes \(ShellRunner.shellQuote(service)) || true")
         } else {
-            // Best-effort clear additional routes on any Ethernet service
+            // Inspect every active network service (regardless of dock/adapter brand name) and only clear
+            // additional routes on services that actually contain ZJU campus routes, preserving unrelated routes.
             let services = await SystemProxyService.activeNetworkServices()
             for svc in services {
-                let lower = svc.lowercased()
-                if lower.contains("ethernet") || lower.contains("lan") || lower.contains("usb") || lower.contains("以太网") {
+                let existing = await ShellRunner.run(
+                    executablePath: "/usr/sbin/networksetup",
+                    arguments: ["-getadditionalroutes", svc],
+                    timeoutSeconds: 3
+                )
+                if existing.stdout.contains("210.32.0.0") || existing.stdout.contains("222.205.0.0") {
                     commands.append("/usr/sbin/networksetup -setadditionalroutes \(ShellRunner.shellQuote(svc)) || true")
                 }
             }

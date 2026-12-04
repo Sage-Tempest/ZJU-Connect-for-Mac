@@ -23,6 +23,22 @@ public enum BinaryLocator {
         appSupportDirectory.appendingPathComponent("graph_code.jpg")
     }
 
+    /// On macOS, if a previous privileged TUN session crashed before `chown` could run,
+    /// `client_data.json` or `graph_code.jpg` may remain owned by `root:wheel` (0644).
+    /// Because the parent `appSupportDirectory` is user-owned, we can read the contents,
+    /// unlink the root-owned file, and recreate a user-owned copy so non-TUN runs stay writable.
+    public static func ensureUserWritableFile(at url: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path), !fm.isWritableFile(atPath: url.path) else {
+            return
+        }
+        let existingData = try? Data(contentsOf: url)
+        try? fm.removeItem(at: url)
+        if let existingData {
+            try? existingData.write(to: url, options: .atomic)
+        }
+    }
+
     public static func locateBinary(named name: String) -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []

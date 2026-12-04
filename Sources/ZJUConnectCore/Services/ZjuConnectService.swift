@@ -241,11 +241,15 @@ public final class StreamEventParser: @unchecked Sendable {
             || currentChunk.contains("HTTP server listening on")
             || currentChunk.contains("SOCKS5 server listening on")
             || combinedWindow.contains("VPN client started")
-            || combinedWindow.contains("HTTP server listening on") {
+            || combinedWindow.contains("HTTP server listening on")
+            || combinedWindow.contains("SOCKS5 server listening on") {
             events.append(.ready)
         }
 
-        if currentChunk.contains("Login FAILED") || currentChunk.contains("too many login failures") {
+        if currentChunk.contains("Login FAILED")
+            || currentChunk.contains("too many login failures")
+            || combinedWindow.contains("Login FAILED")
+            || combinedWindow.contains("too many login failures") {
             events.append(.loginFailed)
         }
 
@@ -357,6 +361,16 @@ public final class ZjuConnectController: @unchecked Sendable {
             process.terminationHandler = { [weak self] proc in
                 outPipe.fileHandleForReading.readabilityHandler = nil
                 errPipe.fileHandleForReading.readabilityHandler = nil
+                // Drain any final buffered pipe bytes (e.g. "Login FAILED" printed right before exit)
+                // before emitting .finished so macOS pipe scheduling never drops tail errors.
+                let tailOut = outPipe.fileHandleForReading.readDataToEndOfFile()
+                if !tailOut.isEmpty {
+                    self?.handleStreamData(tailOut, isStdErr: false)
+                }
+                let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
+                if !tailErr.isEmpty {
+                    self?.handleStreamData(tailErr, isStdErr: true)
+                }
                 self?.lock.withLock {
                     self?.standardProcess = nil
                     self?.stdinPipe = nil

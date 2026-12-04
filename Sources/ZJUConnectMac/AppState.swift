@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "2.0.4"
+    public static let appVersion = "2.0.5"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -185,8 +185,11 @@ public final class AppState: ObservableObject {
         self.password = newPassword
         settingsStore.save(newSettings)
         keychainService.savePassword(newPassword)
-        AutoStartService.setEnabled(newSettings.autoStart)
+        let autoStartWarning = AutoStartService.setEnabled(newSettings.autoStart)
         logManager.append("设置已保存")
+        if let autoStartWarning {
+            logManager.append(autoStartWarning)
+        }
         if isRvpnConnected {
             logManager.append("提示：部分 RVPN 参数（如端口、上游代理、端口转发）将在断开并重新连接后生效")
         }
@@ -332,6 +335,12 @@ public final class AppState: ObservableObject {
                excludingSocksPort: settings.socks5Port
            ) {
             logManager.append("提示：检测到当前系统代理已开启（\(externalProxy)），浏览器等遵守系统代理的应用将优先走该代理；若希望完全由 TUN 虚拟网卡接管，请先关闭其他软件的系统代理")
+        }
+
+        if !settings.tunMode {
+            // Recover from root-owned state files left behind if a previous TUN session crashed
+            BinaryLocator.ensureUserWritableFile(at: BinaryLocator.clientDataFileURL)
+            BinaryLocator.ensureUserWritableFile(at: BinaryLocator.graphCodeFileURL)
         }
 
         let options = ZjuConnectLaunchOptions(
@@ -798,7 +807,7 @@ public final class AppState: ObservableObject {
                             _ = await SystemProxyService.restoreOrClearSystemProxy(restorePrevious: self.settings.restorePreviousProxy)
                             return
                         }
-                        self.logManager.append("检测到系统代理被其他程序清除或修改（如关闭/切换 Clash 系统代理），已自动恢复为 ZJU Connect（127.0.0.1:\(self.settings.httpPort)）")
+                        self.logManager.append("检测到系统代理配置变化（切换网络或被其他程序修改），已自动维持为 ZJU Connect（127.0.0.1:\(self.settings.httpPort)）")
                     }
                 }
             }
@@ -905,8 +914,13 @@ public final class AppState: ObservableObject {
         )
 
         isBusy = false
-        isWebLogged = false
-        logManager.append(result.friendlyMessage)
+        if result.success {
+            isWebLogged = false
+            logManager.append(result.friendlyMessage)
+        } else {
+            logManager.append(result.friendlyMessage)
+            showError(result.friendlyMessage)
+        }
         if !result.rawOutput.isEmpty {
             logManager.append(result.rawOutput, showTimestamp: false)
         }
@@ -1122,7 +1136,47 @@ public final class AppState: ObservableObject {
         }
     }
 
+    public func presentSettings() {
+        showDiagnosis = false
+        showGuide = false
+        showAbout = false
+        showSettings = true
+    }
+
+    public func presentGuide() {
+        showSettings = false
+        showDiagnosis = false
+        showAbout = false
+        showGuide = true
+    }
+
+    public func presentAbout() {
+        showSettings = false
+        showDiagnosis = false
+        showGuide = false
+        showAbout = true
+    }
+
+    public func handleSystemDidWake() {
+        logManager.append("检测到 Mac 从休眠唤醒，正在刷新网络环境状态...")
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            let detect = await NetworkDetectorService.detect()
+            await MainActor.run {
+                guard let self else { return }
+                self.lastDetectResult = detect
+                self.logManager.append(detect.formattedLogLine, showTimestamp: false)
+                if self.mode == .webLogin {
+                    Task { await self.refreshInterfaces() }
+                }
+            }
+        }
+    }
+
     public func runNetworkDiagnosis() async {
+        showSettings = false
+        showGuide = false
+        showAbout = false
         isRunningDiagnosis = true
         showDiagnosis = true
         let result = await NetworkDetectorService.detect()

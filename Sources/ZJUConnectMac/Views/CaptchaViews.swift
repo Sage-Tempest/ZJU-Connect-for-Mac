@@ -11,6 +11,25 @@ private final class CodeInputModel: ObservableObject {
 private final class GraphCaptchaModel: ObservableObject {
     @Published var displayPoints: [CGPoint] = []
     @Published var origPoints: [CaptchaClickPoint] = []
+    let decodedImage: NSImage?
+    let pixelWidth: Int
+    let pixelHeight: Int
+
+    init(imageData: Data) {
+        if let rep = NSBitmapImageRep(data: imageData), let img = NSImage(data: imageData) {
+            self.decodedImage = img
+            self.pixelWidth = rep.pixelsWide
+            self.pixelHeight = rep.pixelsHigh
+        } else if let img = NSImage(data: imageData) {
+            self.decodedImage = img
+            self.pixelWidth = Int(img.size.width)
+            self.pixelHeight = Int(img.size.height)
+        } else {
+            self.decodedImage = nil
+            self.pixelWidth = 0
+            self.pixelHeight = 0
+        }
+    }
 }
 
 public struct SMSCodeSheet: View {
@@ -118,19 +137,24 @@ public struct RandCodeSheet: View {
 }
 
 public struct GraphCaptchaSheet: View {
-    let imageData: Data
     let onSubmit: (String) -> Void
     let onCancel: () -> Void
 
-    @StateObject private var model = GraphCaptchaModel()
+    @StateObject private var model: GraphCaptchaModel
 
     private let maxDisplayWidth: CGFloat = 640
+    private let maxDisplayHeight: CGFloat = 460
+
+    public init(imageData: Data, onSubmit: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        _model = StateObject(wrappedValue: GraphCaptchaModel(imageData: imageData))
+    }
 
     public var body: some View {
-        let imageInfo = decodePixelDimensions(imageData)
-        let displaySize = computeDisplaySize(origWidth: imageInfo.width, origHeight: imageInfo.height)
-        let scaleX = displaySize.width > 0 ? CGFloat(imageInfo.width) / displaySize.width : 1.0
-        let scaleY = displaySize.height > 0 ? CGFloat(imageInfo.height) / displaySize.height : 1.0
+        let displaySize = computeDisplaySize(origWidth: model.pixelWidth, origHeight: model.pixelHeight)
+        let scaleX = displaySize.width > 0 ? CGFloat(model.pixelWidth) / displaySize.width : 1.0
+        let scaleY = displaySize.height > 0 ? CGFloat(model.pixelHeight) / displaySize.height : 1.0
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -142,7 +166,7 @@ public struct GraphCaptchaSheet: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let nsImage = imageInfo.image {
+            if let nsImage = model.decodedImage {
                 ZStack(alignment: .topLeading) {
                     Image(nsImage: nsImage)
                         .resizable()
@@ -157,8 +181,10 @@ public struct GraphCaptchaSheet: View {
                                           pt.x <= displaySize.width,
                                           pt.y <= displaySize.height else { return }
                                     model.displayPoints.append(pt)
-                                    let ox = Int((pt.x * scaleX).rounded())
-                                    let oy = Int((pt.y * scaleY).rounded())
+                                    let maxX = max(0, model.pixelWidth - 1)
+                                    let maxY = max(0, model.pixelHeight - 1)
+                                    let ox = min(maxX, max(0, Int((pt.x * scaleX).rounded())))
+                                    let oy = min(maxY, max(0, Int((pt.y * scaleY).rounded())))
                                     model.origPoints.append(CaptchaClickPoint(x: ox, y: oy))
                                 }
                         )
@@ -213,8 +239,8 @@ public struct GraphCaptchaSheet: View {
                 Button("确定") {
                     let json = CaptchaPayloadBuilder.buildJSON(
                         points: model.origPoints,
-                        originalWidth: imageInfo.width,
-                        originalHeight: imageInfo.height
+                        originalWidth: model.pixelWidth,
+                        originalHeight: model.pixelHeight
                     )
                     onSubmit(json)
                 }
@@ -227,26 +253,13 @@ public struct GraphCaptchaSheet: View {
         .frame(minWidth: max(displaySize.width + 40, 420))
     }
 
-    private func decodePixelDimensions(_ data: Data) -> (image: NSImage?, width: Int, height: Int) {
-        guard let rep = NSBitmapImageRep(data: data), let img = NSImage(data: data) else {
-            if let img = NSImage(data: data) {
-                return (img, Int(img.size.width), Int(img.size.height))
-            }
-            return (nil, 0, 0)
-        }
-        return (img, rep.pixelsWide, rep.pixelsHigh)
-    }
-
     private func computeDisplaySize(origWidth: Int, origHeight: Int) -> CGSize {
         guard origWidth > 0, origHeight > 0 else {
             return CGSize(width: 400, height: 240)
         }
         let w = CGFloat(origWidth)
         let h = CGFloat(origHeight)
-        if w > maxDisplayWidth {
-            let ratio = maxDisplayWidth / w
-            return CGSize(width: maxDisplayWidth, height: (h * ratio).rounded())
-        }
-        return CGSize(width: w, height: h)
+        let ratio = min(1.0, min(maxDisplayWidth / w, maxDisplayHeight / h))
+        return CGSize(width: (w * ratio).rounded(), height: (h * ratio).rounded())
     }
 }
