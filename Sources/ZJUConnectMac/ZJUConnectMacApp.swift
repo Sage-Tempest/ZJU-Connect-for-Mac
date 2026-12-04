@@ -16,7 +16,7 @@ struct ZJUConnectMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
-        .defaultSize(width: 416, height: 560)
+        .defaultSize(width: 416, height: 568)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 ZJU Connect for Mac") {
@@ -34,7 +34,9 @@ struct ZJUConnectMacApp: App {
             CommandGroup(after: .newItem) {
                 Button("切换运行日志面板") {
                     appDelegate.showMainWindow()
-                    appDelegate.appState.showLogDrawer.toggle()
+                    withAnimation(AppMotion.contentFade) {
+                        appDelegate.appState.showLogDrawer.toggle()
+                    }
                 }
                 .keyboardShortcut("l", modifiers: .command)
 

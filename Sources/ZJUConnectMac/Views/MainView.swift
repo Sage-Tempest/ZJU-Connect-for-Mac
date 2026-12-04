@@ -38,6 +38,7 @@ private final class LogDrawerModel: ObservableObject {
 public struct MainView: View {
     @ObservedObject var appState: AppState
     @StateObject private var uiModel = MainUIModel()
+    @Namespace private var modePillNamespace
 
     public init(appState: AppState) {
         self.appState = appState
@@ -59,10 +60,15 @@ public struct MainView: View {
 
                     LogDrawerView(
                         logManager: appState.logManager,
-                        onExport: { appState.exportLogs() }
+                        onExport: { appState.exportLogs() },
+                        onClose: {
+                            withAnimation(AppMotion.contentFade) {
+                                appState.showLogDrawer = false
+                            }
+                        }
                     )
                     .frame(minWidth: 420, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
             }
         }
@@ -70,10 +76,9 @@ public struct MainView: View {
             minWidth: appState.showLogDrawer ? 840 : 416,
             idealWidth: appState.showLogDrawer ? 880 : 416,
             maxWidth: appState.showLogDrawer ? .infinity : 416,
-            minHeight: 540,
-            idealHeight: 560
+            minHeight: 548,
+            idealHeight: 568
         )
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: appState.showLogDrawer)
         .sheet(isPresented: $appState.showSettings) {
             SettingsView(appState: appState)
         }
@@ -178,27 +183,12 @@ public struct MainView: View {
         VStack(spacing: 14) {
             // Top Brand & Glass Toolbar (spaced cleanly below transparent macOS traffic lights)
             HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.01, green: 0.24, blue: 0.56), Color(red: 0.06, green: 0.50, blue: 0.86)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 36, height: 36)
-                        .shadow(color: Color.blue.opacity(0.25), radius: 6, x: 0, y: 3)
-
-                    Image(systemName: "network.badge.shield.half.filled")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                AppIconBadge(systemName: "network.badge.shield.half.filled", size: 36, cornerRadius: 11)
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text("ZJU Connect")
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .font(AppTypography.appTitle)
                         Text("v\(AppState.appVersion)")
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -207,7 +197,7 @@ public struct MainView: View {
                             .liquidGlassCapsule()
                     }
                     Text("Apple Silicon 原生客户端")
-                        .font(.caption2)
+                        .font(AppTypography.badge)
                         .foregroundStyle(.secondary)
                 }
 
@@ -217,9 +207,9 @@ public struct MainView: View {
                 HStack(spacing: 5) {
                     Image(systemName: appState.lastDetectResult.isZjuNet ? "building.columns.fill" : "globe")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(appState.lastDetectResult.isZjuNet ? .green : .secondary)
+                        .foregroundStyle(appState.lastDetectResult.isZjuNet ? AppDesign.successGreen : .secondary)
                     Text(networkEnvironmentBadge)
-                        .font(.caption2.weight(.medium))
+                        .font(AppTypography.badge)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -232,30 +222,32 @@ public struct MainView: View {
             // First-run Account Setup Banner
             if !appState.isAccountConfigured {
                 Button {
-                    appState.showSettings = true
+                    appState.presentSettings()
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "person.crop.circle.badge.exclamationmark")
                             .font(.system(size: 18))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(AppDesign.warningAmber)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("尚未配置浙大网络账号")
-                                .font(.subheadline.weight(.semibold))
+                                .font(AppTypography.controlLabel)
                                 .foregroundStyle(.primary)
                             Text("点此前往「设置 → 通用」填写网络账号与密码")
-                                .font(.caption)
+                                .font(AppTypography.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+                            .font(AppTypography.captionMedium)
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .liquidGlassCard(cornerRadius: 14, tint: .orange)
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .liquidGlassCard(cornerRadius: 14, tint: AppDesign.warningAmber)
                 }
                 .buttonStyle(.plain)
+                .transition(AppMotion.subtleRise)
             }
 
             // Hero Connection Status + Primary CTA Card
@@ -270,14 +262,15 @@ public struct MainView: View {
                             .frame(width: 14, height: 14)
                             .shadow(color: statusDotColor.opacity(0.6), radius: 6)
                     }
+                    .animation(AppMotion.contentFade, value: statusDotColor)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(appState.statusSummary)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(AppTypography.statusTitle)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text(heroSubtitle)
-                            .font(.caption)
+                            .font(AppTypography.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -297,24 +290,31 @@ public struct MainView: View {
                                 .font(.system(size: 14, weight: .semibold))
                         }
                         Text(primaryButtonTitle)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(AppTypography.primaryButton)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 7)
                 }
                 .liquidGlassProminentButton(tint: primaryButtonTint)
+                .controlSize(.large)
                 .disabled(appState.isBusy)
             }
             .padding(16)
             .liquidGlassCard(cornerRadius: 20, tint: heroCardTint)
+            .animation(AppMotion.contentFade, value: isPrimaryActive)
 
-            // Floating Mode Switcher
+            // Floating Mode Switcher with Smooth Sliding Capsule
             HStack(spacing: 4) {
                 ForEach(WorkMode.allCases) { item in
                     let isSelected = appState.mode == item
                     Button {
                         guard item != appState.mode else { return }
-                        Task { await appState.switchMode(to: item) }
+                        Task {
+                            withAnimation(AppMotion.tabSwitch) {
+                                // Smooth visual switch handled cleanly alongside async mode setup
+                            }
+                            await appState.switchMode(to: item)
+                        }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: modeIcon(item))
@@ -324,16 +324,16 @@ public struct MainView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
-                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .foregroundStyle(isSelected ? .white : .secondary)
                         .background {
                             if isSelected {
                                 Capsule()
-                                    .fill(Color.accentColor.opacity(0.20))
-                                    .overlay(
-                                        Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
-                                    )
+                                    .fill(AppDesign.accentBlue)
+                                    .shadow(color: AppDesign.accentBlue.opacity(0.28), radius: 4, y: 1)
+                                    .matchedGeometryEffect(id: "activeModePill", in: modePillNamespace)
                             }
                         }
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(appState.modeSelectionDisabled)
@@ -341,19 +341,25 @@ public struct MainView: View {
             }
             .padding(4)
             .liquidGlassCapsule()
+            .animation(AppMotion.tabSwitch, value: appState.mode)
             .opacity(appState.modeSelectionDisabled ? 0.65 : 1.0)
 
-            // Mode-Specific Glass Detail Card
-            VStack(alignment: .leading, spacing: 12) {
-                switch appState.mode {
-                case .rvpn:
-                    rvpnSection
-                case .webLogin:
-                    webLoginSection
-                case .l2tp:
-                    l2tpSection
+            // Mode-Specific Glass Detail Card (with lightweight transition)
+            ZStack {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch appState.mode {
+                    case .rvpn:
+                        rvpnSection
+                    case .webLogin:
+                        webLoginSection
+                    case .l2tp:
+                        l2tpSection
+                    }
                 }
+                .id(appState.mode)
+                .transition(AppMotion.subtleRise)
             }
+            .animation(AppMotion.contentFade, value: appState.mode)
             .padding(15)
             .frame(maxWidth: .infinity, alignment: .leading)
             .liquidGlassCard(cornerRadius: 18)
@@ -364,44 +370,52 @@ public struct MainView: View {
             if appState.mode == .rvpn {
                 HStack {
                     Text("终端快捷代理")
-                        .font(.caption2)
+                        .font(AppTypography.badge)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
                         appState.copyTerminalProxyCommand()
-                        uiModel.copiedProxyToast = true
+                        withAnimation(AppMotion.quickFeedback) {
+                            uiModel.copiedProxyToast = true
+                        }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                            uiModel.copiedProxyToast = false
+                            withAnimation(AppMotion.quickFeedback) {
+                                uiModel.copiedProxyToast = false
+                            }
                         }
                     } label: {
                         Label(
                             uiModel.copiedProxyToast ? "已复制 export 命令" : "复制终端代理命令",
                             systemImage: uiModel.copiedProxyToast ? "checkmark.circle.fill" : "apple.terminal"
                         )
-                        .font(.caption2.weight(.medium))
+                        .font(AppTypography.captionMedium)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(uiModel.copiedProxyToast ? .green : Color.accentColor)
+                    .liquidGlassButton()
+                    .controlSize(.mini)
+                    .foregroundStyle(uiModel.copiedProxyToast ? AppDesign.successGreen : AppDesign.accentBlue)
                     .help("复制 export http_proxy / https_proxy / all_proxy 命令到剪贴板")
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 4)
+                .transition(.opacity)
             }
 
-            // Labeled Liquid Glass Bottom Dock (every button has both icon & clear text label)
+            // Unified Native Liquid Glass Bottom Dock (reliable hit-testing & high contrast active state)
             HStack(spacing: 8) {
                 dockGlassButton(
-                    title: "日志",
-                    systemName: "terminal",
+                    title: appState.showLogDrawer ? "收起" : "日志",
+                    systemName: appState.showLogDrawer ? "sidebar.right" : "terminal",
                     isActive: appState.showLogDrawer,
                     help: appState.showLogDrawer ? "收起运行日志 (⌘L)" : "展开运行日志 (⌘L)"
                 ) {
-                    appState.showLogDrawer.toggle()
+                    withAnimation(AppMotion.contentFade) {
+                        appState.showLogDrawer.toggle()
+                    }
                 }
 
                 dockGlassButton(
                     title: "诊断",
                     systemName: "stethoscope",
-                    isActive: false,
+                    isActive: appState.showDiagnosis,
                     help: "检测本机网络环境与生成诊断二维码"
                 ) {
                     Task { await appState.runNetworkDiagnosis() }
@@ -410,19 +424,19 @@ public struct MainView: View {
                 dockGlassButton(
                     title: "指南",
                     systemName: "book.pages",
-                    isActive: false,
+                    isActive: appState.showGuide,
                     help: "查看新手引导与 Clash / TUN / L2TP 使用说明"
                 ) {
-                    appState.showGuide = true
+                    appState.presentGuide()
                 }
 
                 dockGlassButton(
                     title: "设置",
                     systemName: "gearshape",
-                    isActive: false,
+                    isActive: appState.showSettings,
                     help: "打开账号、RVPN 与代理共存设置 (⌘,)"
                 ) {
-                    appState.showSettings = true
+                    appState.presentSettings()
                 }
             }
             .padding(.bottom, 2)
@@ -439,9 +453,9 @@ public struct MainView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("接管系统代理")
-                        .font(.subheadline.weight(.medium))
+                        .font(AppTypography.controlLabel)
                     Text(systemProxySubtitle)
-                        .font(.caption2)
+                        .font(AppTypography.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -486,9 +500,9 @@ public struct MainView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("TUN 全局模式")
-                        .font(.subheadline.weight(.medium))
+                        .font(AppTypography.controlLabel)
                     Text("虚拟网卡全局接管（连接时需管理员授权）")
-                        .font(.caption2)
+                        .font(AppTypography.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -522,7 +536,7 @@ public struct MainView: View {
 
                 HStack {
                     Text("非校网流量")
-                        .font(.caption)
+                        .font(AppTypography.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     if !appState.settings.resolvedDialDirectProxy.isEmpty {
@@ -530,21 +544,21 @@ public struct MainView: View {
                             switch relayState {
                             case .upstreamActive:
                                 Text("\(appState.settings.resolvedDialDirectProxy) · 正常")
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.green)
+                                    .font(AppTypography.mono)
+                                    .foregroundStyle(AppDesign.successGreen)
                             case .directFallback:
                                 Text("已自动回退直连")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.orange)
+                                    .font(AppTypography.captionMedium)
+                                    .foregroundStyle(AppDesign.warningAmber)
                             }
                         } else {
                             Text("串联 \(appState.settings.resolvedDialDirectProxy)")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.blue)
+                                .font(AppTypography.mono)
+                                .foregroundStyle(AppDesign.accentBlue)
                         }
                     } else {
                         Text("直连")
-                            .font(.caption)
+                            .font(AppTypography.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -556,13 +570,13 @@ public struct MainView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("网络接口")
-                    .font(.subheadline.weight(.medium))
+                    .font(AppTypography.controlLabel)
                 Spacer()
                 Button {
                     Task { await appState.refreshInterfaces() }
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
-                        .font(.caption)
+                        .font(AppTypography.captionMedium)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
@@ -591,27 +605,33 @@ public struct MainView: View {
 
             HStack {
                 Text("l2tpnoipsec 配置")
-                    .font(.caption)
+                    .font(AppTypography.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 let ok = L2TPService.hasPPPNoIPSecOptions()
                 Text(ok ? "已就绪" : "未配置")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(ok ? .green : .orange)
+                    .font(AppTypography.captionMedium)
+                    .foregroundStyle(ok ? AppDesign.successGreen : AppDesign.warningAmber)
             }
 
             Divider().opacity(0.35)
 
             HStack(spacing: 8) {
-                Button("创建 L2TP VPN") {
+                Button {
                     appState.showCreateL2tpConfirm = true
+                } label: {
+                    Label("创建 L2TP VPN", systemImage: "plus.circle")
+                        .font(AppTypography.captionMedium)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
                 .disabled(appState.isL2tpConnected || appState.isBusy)
 
-                Button("设置静态路由") {
+                Button {
                     Task { await appState.requestSetStaticRoutes() }
+                } label: {
+                    Label("设置静态路由", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        .font(AppTypography.captionMedium)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
@@ -634,25 +654,24 @@ public struct MainView: View {
                 Image(systemName: systemName)
                     .font(.system(size: 12, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(AppTypography.buttonLabel)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .foregroundStyle(isActive ? Color.accentColor : Color.primary)
-            .liquidGlassCapsule(tint: isActive ? .accentColor : nil, interactive: true)
+            .padding(.vertical, 3)
         }
-        .buttonStyle(.plain)
+        .liquidGlassSelectableButton(isActive: isActive, tint: AppDesign.accentBlue)
+        .controlSize(.regular)
         .help(help)
     }
 
     private func infoRow(label: String, value: String) -> some View {
         HStack {
             Text(label)
-                .font(.caption)
+                .font(AppTypography.caption)
                 .foregroundStyle(.secondary)
             Spacer()
             Text(value)
-                .font(.caption.monospaced())
+                .font(AppTypography.mono)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -747,7 +766,7 @@ public struct MainView: View {
     }
 
     private var primaryButtonTint: Color {
-        isPrimaryActive ? .red : Color(red: 0.04, green: 0.45, blue: 0.85)
+        isPrimaryActive ? AppDesign.dangerRed : AppDesign.accentBlue
     }
 
     private var primaryButtonTitle: String {
@@ -772,15 +791,17 @@ public struct MainView: View {
 private struct LogDrawerView: View {
     @ObservedObject var logManager: LogManager
     let onExport: () -> Void
+    let onClose: () -> Void
 
     @StateObject private var model = LogDrawerModel()
+    @Namespace private var filterPillNamespace
 
     var body: some View {
         let displayed = filteredEntries
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Label("运行日志", systemImage: "terminal")
-                    .font(.subheadline.weight(.semibold))
+                    .font(AppTypography.sectionTitle)
 
                 Spacer()
 
@@ -788,13 +809,12 @@ private struct LogDrawerView: View {
                     model.autoScrollEnabled.toggle()
                 } label: {
                     Label(
-                        model.autoScrollEnabled ? "滚动" : "已暂停",
+                        model.autoScrollEnabled ? "滚动" : "暂停",
                         systemImage: model.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle"
                     )
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(model.autoScrollEnabled ? Color.accentColor : Color.secondary)
+                    .font(AppTypography.captionMedium)
                 }
-                .liquidGlassButton()
+                .liquidGlassSelectableButton(isActive: model.autoScrollEnabled, tint: AppDesign.accentBlue)
                 .controlSize(.small)
                 .help(model.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
 
@@ -802,7 +822,7 @@ private struct LogDrawerView: View {
                     logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
                 } label: {
                     Label("清空", systemImage: "trash")
-                        .font(.caption2)
+                        .font(AppTypography.captionMedium)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
@@ -812,7 +832,7 @@ private struct LogDrawerView: View {
                     NSPasteboard.general.setString(logManager.fullLogText, forType: .string)
                 } label: {
                     Label("复制", systemImage: "doc.on.doc")
-                        .font(.caption2)
+                        .font(AppTypography.captionMedium)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
@@ -821,33 +841,57 @@ private struct LogDrawerView: View {
                     onExport()
                 } label: {
                     Label("导出", systemImage: "square.and.arrow.up")
-                        .font(.caption2)
+                        .font(AppTypography.captionMedium)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
+
+                Button {
+                    onClose()
+                } label: {
+                    Label("收起", systemImage: "xmark")
+                        .font(AppTypography.captionMedium)
+                }
+                .liquidGlassButton()
+                .controlSize(.small)
+                .help("收起运行日志面板 (⌘L)")
             }
             .padding(.horizontal, 14)
             .padding(.top, 28)
             .padding(.bottom, 8)
 
-            HStack(spacing: 6) {
-                ForEach(LogFilter.allCases) { filter in
-                    let active = model.logFilter == filter
-                    Button {
-                        model.logFilter = filter
-                    } label: {
-                        Text(filter.rawValue)
-                            .font(.caption2.weight(active ? .semibold : .regular))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .foregroundStyle(active ? .primary : .secondary)
-                            .liquidGlassCapsule(tint: active ? .accentColor : nil, interactive: true)
+            HStack(spacing: 4) {
+                HStack(spacing: 3) {
+                    ForEach(LogFilter.allCases) { filter in
+                        let active = model.logFilter == filter
+                        Button {
+                            withAnimation(AppMotion.tabSwitch) {
+                                model.logFilter = filter
+                            }
+                        } label: {
+                            Text(filter.rawValue)
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(active ? .white : .secondary)
+                                .background {
+                                    if active {
+                                        Capsule()
+                                            .fill(AppDesign.accentBlue)
+                                            .matchedGeometryEffect(id: "activeLogFilter", in: filterPillNamespace)
+                                    }
+                                }
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(3)
+                .liquidGlassCapsule()
+
                 Spacer()
                 Text("\(displayed.count) 条")
-                    .font(.caption2.monospacedDigit())
+                    .font(AppTypography.monoSmall)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
@@ -858,7 +902,7 @@ private struct LogDrawerView: View {
                     LazyVStack(alignment: .leading, spacing: 3) {
                         ForEach(displayed) { entry in
                             Text(entry.text)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(AppTypography.monoSmall)
                                 .foregroundStyle(logLineColor(entry.text))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)

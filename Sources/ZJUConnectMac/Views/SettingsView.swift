@@ -61,6 +61,7 @@ public struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @StateObject private var model: SettingsDraftModel
+    @Namespace private var sidebarNamespace
 
     public init(appState: AppState) {
         self.appState = appState
@@ -70,10 +71,10 @@ public struct SettingsView: View {
     public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                // macOS System Settings style Sidebar
+                // macOS System Settings style Sidebar with Smooth Sliding Highlight
                 VStack(alignment: .leading, spacing: 6) {
                     Text("设置")
-                        .font(.title3.weight(.semibold))
+                        .font(AppTypography.sheetTitle)
                         .padding(.horizontal, 12)
                         .padding(.top, 16)
                         .padding(.bottom, 8)
@@ -81,7 +82,9 @@ public struct SettingsView: View {
                     ForEach(SettingsCategory.allCases) { category in
                         let selected = model.selectedCategory == category
                         Button {
-                            model.selectedCategory = category
+                            withAnimation(AppMotion.tabSwitch) {
+                                model.selectedCategory = category
+                            }
                         } label: {
                             HStack(spacing: 10) {
                                 ZStack {
@@ -93,7 +96,7 @@ public struct SettingsView: View {
                                         .foregroundStyle(.white)
                                 }
                                 Text(category.rawValue)
-                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? .primary : .secondary)
                                 Spacer()
                             }
@@ -102,9 +105,15 @@ public struct SettingsView: View {
                             .background {
                                 if selected {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(Color.accentColor.opacity(0.16))
+                                        .fill(AppDesign.accentBlue.opacity(0.16))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(AppDesign.accentBlue.opacity(0.25), lineWidth: 0.8)
+                                        )
+                                        .matchedGeometryEffect(id: "activeSettingsRow", in: sidebarNamespace)
                                 }
                             }
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -117,8 +126,8 @@ public struct SettingsView: View {
 
                 Divider().opacity(0.45)
 
-                // Detail Content
-                VStack(spacing: 0) {
+                // Detail Content with Lightweight Cross-Fade
+                ZStack {
                     Group {
                         switch model.selectedCategory {
                         case .common:
@@ -133,44 +142,61 @@ public struct SettingsView: View {
                             l2tpTab
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(model.selectedCategory)
+                    .transition(AppMotion.subtleRise)
                 }
+                .animation(AppMotion.contentFade, value: model.selectedCategory)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             Divider().opacity(0.45)
 
             // Bottom Action Bar
             HStack(spacing: 10) {
-                if let validationMessage = model.validationMessage {
-                    Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .lineLimit(2)
-                } else if model.isApplied {
-                    Label("设置已保存", systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
+                Group {
+                    if let validationMessage = model.validationMessage {
+                        Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(AppTypography.caption)
+                            .foregroundStyle(AppDesign.dangerRed)
+                            .lineLimit(2)
+                            .transition(.opacity)
+                    } else if model.isApplied {
+                        Label("设置已保存", systemImage: "checkmark.circle.fill")
+                            .font(AppTypography.captionMedium)
+                            .foregroundStyle(AppDesign.successGreen)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(AppMotion.quickFeedback, value: model.validationMessage)
+                .animation(AppMotion.quickFeedback, value: model.isApplied)
 
                 Spacer()
 
-                Button(model.isApplied ? "关闭" : "取消") {
+                Button {
                     dismiss()
+                } label: {
+                    Text(model.isApplied ? "关闭" : "取消")
+                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
+                .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
 
-                Button("应用") {
+                Button {
                     applySettings()
+                } label: {
+                    Text("应用")
+                        .font(AppTypography.buttonLabel)
                 }
-                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .background(.ultraThinMaterial)
         }
-        .frame(width: 680, height: 480)
+        .frame(width: 680, height: 484)
         .sheet(isPresented: $model.showPortForwarding) {
             PortForwardingSheet(
                 tcpPortForwarding: $model.draft.tcpPortForwarding,
@@ -198,9 +224,11 @@ public struct SettingsView: View {
                     Button {
                         model.showPassword.toggle()
                     } label: {
-                        Image(systemName: model.showPassword ? "eye.slash" : "eye")
+                        Label(model.showPassword ? "隐藏" : "显示", systemImage: model.showPassword ? "eye.slash" : "eye")
+                            .font(AppTypography.captionMedium)
                     }
-                    .buttonStyle(.borderless)
+                    .liquidGlassButton()
+                    .controlSize(.small)
                     .help(model.showPassword ? "隐藏密码" : "显示密码")
                 }
                 Text("注意：网络密码和浙大通行证密码可能不同。")
@@ -452,51 +480,57 @@ public struct PortForwardingSheet: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("端口转发规则")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 14) {
+            UnifiedSheetHeader(
+                icon: "arrow.left.arrow.right.circle.fill",
+                title: "端口转发规则",
+                subtitle: "一行一条（支持 TCP / UDP），保存并重连 RVPN 后生效"
+            )
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("在下方输入端口转发规则，一行一条（支持的协议：TCP、UDP）：")
-                    .font(.subheadline)
+            VStack(alignment: .leading, spacing: 5) {
                 Text("• RDP 示例：TCP,127.0.0.1:9850,10.10.98.98:13389")
-                    .font(.caption.monospaced())
+                    .font(AppTypography.mono)
                     .foregroundStyle(.secondary)
                 Text("• SSH 示例：TCP,0.0.0.0:9852,10.10.98.98:2222")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                Text("点击确定并应用设置，断开并重新连接 RVPN 后生效。")
-                    .font(.caption)
+                    .font(AppTypography.mono)
                     .foregroundStyle(.secondary)
             }
 
             TextEditor(text: $model.rulesText)
-                .font(.system(size: 12, design: .monospaced))
+                .font(AppTypography.mono)
                 .frame(minHeight: 160)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
                 )
 
             HStack {
                 Spacer()
-                Button("取消") {
+                Button {
                     dismiss()
+                } label: {
+                    Text("取消")
+                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
+                .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
 
-                Button("确定") {
+                Button {
                     let parsed = PortForwardingParser.parse(text: model.rulesText)
                     tcpPortForwarding = parsed.tcp
                     udpPortForwarding = parsed.udp
                     dismiss()
+                } label: {
+                    Text("确定")
+                        .font(AppTypography.buttonLabel)
                 }
-                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(18)
-        .frame(width: 520, height: 340)
+        .padding(20)
+        .frame(width: 520, height: 350)
     }
 }

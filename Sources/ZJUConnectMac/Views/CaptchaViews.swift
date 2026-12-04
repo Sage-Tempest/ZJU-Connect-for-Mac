@@ -40,13 +40,14 @@ public struct SMSCodeSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("短信验证码")
-                .font(.headline)
-            Text("短信验证码已发送，请输入：")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            UnifiedSheetHeader(
+                icon: "message.badge.filled.fill",
+                title: "短信验证码",
+                subtitle: "短信验证码已发送，请输入以完成身份验证"
+            )
 
             TextField("请输入短信验证码", text: $model.code)
+                .font(AppTypography.body)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit {
                     submitIfValid()
@@ -54,21 +55,30 @@ public struct SMSCodeSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") {
+                Button {
                     onCancel()
+                } label: {
+                    Text("取消")
+                        .font(AppTypography.buttonLabel)
                 }
+                .liquidGlassButton()
+                .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
 
-                Button("确定") {
+                Button {
                     submitIfValid()
+                } label: {
+                    Text("确定")
+                        .font(AppTypography.buttonLabel)
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .disabled(model.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .frame(width: 360)
     }
 
     private func submitIfValid() {
@@ -87,8 +97,11 @@ public struct RandCodeSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("请输入图片中的验证码")
-                .font(.headline)
+            UnifiedSheetHeader(
+                icon: "textformat.abc",
+                title: "图片验证码",
+                subtitle: "请输入下方图片中显示的字符"
+            )
 
             if let nsImage = NSImage(data: imageData) {
                 Image(nsImage: nsImage)
@@ -98,13 +111,19 @@ public struct RandCodeSheet: View {
                     .frame(maxWidth: 400, maxHeight: 180)
                     .frame(maxWidth: .infinity)
                     .background(Color(nsColor: .textBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                    )
             } else {
                 Text("无法解码验证码图片")
-                    .foregroundStyle(.red)
+                    .font(AppTypography.body)
+                    .foregroundStyle(AppDesign.dangerRed)
             }
 
             TextField("请输入字符串验证码", text: $model.code)
+                .font(AppTypography.body)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit {
                     submitIfValid()
@@ -112,15 +131,24 @@ public struct RandCodeSheet: View {
 
             HStack {
                 Spacer()
-                Button("取消") {
+                Button {
                     onCancel()
+                } label: {
+                    Text("取消")
+                        .font(AppTypography.buttonLabel)
                 }
+                .liquidGlassButton()
+                .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
 
-                Button("确定") {
+                Button {
                     submitIfValid()
+                } label: {
+                    Text("确定")
+                        .font(AppTypography.buttonLabel)
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .disabled(model.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
@@ -158,12 +186,17 @@ public struct GraphCaptchaSheet: View {
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("请按顺序点击图片上的文字")
-                    .font(.headline)
-                Spacer()
+                UnifiedSheetHeader(
+                    icon: "hand.tap.fill",
+                    title: "图形点选验证码",
+                    subtitle: "请按提示顺序依次点击图片上的对应文字"
+                )
                 Text("已点击 \(model.origPoints.count) 处")
-                    .font(.caption)
+                    .font(AppTypography.captionMedium)
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .liquidGlassCapsule()
             }
 
             if let nsImage = model.decodedImage {
@@ -216,35 +249,60 @@ public struct GraphCaptchaSheet: View {
                     .foregroundStyle(.red)
             }
 
-            HStack {
-                Button("重置") {
-                    model.displayPoints.removeAll()
-                    model.origPoints.removeAll()
-                }
-                Button("撤销") {
-                    if !model.displayPoints.isEmpty {
-                        model.displayPoints.removeLast()
-                        model.origPoints.removeLast()
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(AppMotion.quickFeedback) {
+                        model.displayPoints.removeAll()
+                        model.origPoints.removeAll()
                     }
+                } label: {
+                    Label("重置", systemImage: "arrow.counterclockwise")
+                        .font(AppTypography.buttonLabel)
                 }
+                .liquidGlassButton()
+                .controlSize(.regular)
+                .disabled(model.displayPoints.isEmpty)
+
+                Button {
+                    withAnimation(AppMotion.quickFeedback) {
+                        if !model.displayPoints.isEmpty {
+                            model.displayPoints.removeLast()
+                            model.origPoints.removeLast()
+                        }
+                    }
+                } label: {
+                    Label("撤销", systemImage: "arrow.uturn.backward")
+                        .font(AppTypography.buttonLabel)
+                }
+                .liquidGlassButton()
+                .controlSize(.regular)
                 .disabled(model.displayPoints.isEmpty)
 
                 Spacer()
 
-                Button("取消") {
+                Button {
                     onCancel()
+                } label: {
+                    Text("取消")
+                        .font(AppTypography.buttonLabel)
                 }
+                .liquidGlassButton()
+                .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
 
-                Button("确定") {
+                Button {
                     let json = CaptchaPayloadBuilder.buildJSON(
                         points: model.origPoints,
                         originalWidth: model.pixelWidth,
                         originalHeight: model.pixelHeight
                     )
                     onSubmit(json)
+                } label: {
+                    Text("确定")
+                        .font(AppTypography.buttonLabel)
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .disabled(model.origPoints.isEmpty)
                 .keyboardShortcut(.defaultAction)
             }

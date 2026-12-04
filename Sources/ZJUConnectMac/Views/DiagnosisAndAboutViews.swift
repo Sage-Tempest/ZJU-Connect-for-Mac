@@ -10,95 +10,111 @@ public struct DiagnosisSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("网络诊断", systemImage: "stethoscope")
-                    .font(.headline)
-                Spacer()
+            HStack(spacing: 10) {
+                UnifiedSheetHeader(
+                    icon: "stethoscope",
+                    title: "网络诊断",
+                    subtitle: "检测 DNS、浙大校园网接口与互联网连通性"
+                )
                 if appState.isRunningDiagnosis {
                     ProgressView()
                         .controlSize(.small)
                 }
             }
 
-            if appState.isRunningDiagnosis {
-                VStack(spacing: 12) {
-                    ProgressView("正在检测 DNS、校园网、有线/无线接口与互联网连通性...")
-                        .frame(maxWidth: .infinity, minHeight: 220)
-                }
-            } else {
-                let res = appState.lastDetectResult
-                HStack(alignment: .top, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("本机检测详情")
-                            .font(.subheadline.weight(.semibold))
-                        diagRow("默认 DNS 可用", ok: res.isDefaultDnsAvailable)
-                        diagRow("ZJU 校园网", ok: res.isZjuNet)
-                        diagRow("ZJU 内网 DNS 解析", ok: res.isZjuDnsCorrect)
-                        diagRow("ZJUWLAN", ok: res.isZjuWlan)
-                        diagRow("ZJUWLAN-Secure", ok: res.isZjuWlanSecure)
-                        diagRow("ZJU 有线网", ok: res.isZjuLan, detail: res.isZjuLan ? res.zjuLanGateway : nil)
-                        diagRow("互联网连接", ok: res.isInternetAvailable)
-                        diagRow("系统代理已开启", ok: res.isProxyEnabled, neutral: true)
+            ZStack {
+                if appState.isRunningDiagnosis {
+                    VStack(spacing: 12) {
+                        ProgressView("正在检测 DNS、校园网、有线/无线接口与互联网连通性...")
+                            .font(AppTypography.body)
+                            .frame(maxWidth: .infinity, minHeight: 224)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .liquidGlassCard(cornerRadius: 14)
+                    .transition(.opacity)
+                } else {
+                    let res = appState.lastDetectResult
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("本机检测详情")
+                                .font(AppTypography.sectionTitle)
+                            diagRow("默认 DNS 可用", ok: res.isDefaultDnsAvailable)
+                            diagRow("ZJU 校园网", ok: res.isZjuNet)
+                            diagRow("ZJU 内网 DNS 解析", ok: res.isZjuDnsCorrect)
+                            diagRow("ZJUWLAN", ok: res.isZjuWlan)
+                            diagRow("ZJUWLAN-Secure", ok: res.isZjuWlanSecure)
+                            diagRow("ZJU 有线网", ok: res.isZjuLan, detail: res.isZjuLan ? res.zjuLanGateway : nil)
+                            diagRow("互联网连接", ok: res.isInternetAvailable)
+                            diagRow("系统代理已开启", ok: res.isProxyEnabled, neutral: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .liquidGlassCard(cornerRadius: 14)
 
-                    VStack(spacing: 8) {
-                        if let qrImage = generateQRCode(from: res.diagnosisURLString) {
-                            Image(nsImage: qrImage)
-                                .interpolation(.none)
-                                .resizable()
-                                .frame(width: 170, height: 170)
-                                .padding(8)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
-                        }
-                        Text("使用手机扫码诊断")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if let url = URL(string: res.diagnosisURLString) {
-                            Link("在浏览器中打开诊断页面", destination: url)
-                                .font(.caption)
+                        VStack(spacing: 8) {
+                            if let qrImage = generateQRCode(from: res.diagnosisURLString) {
+                                Image(nsImage: qrImage)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .frame(width: 170, height: 170)
+                                    .padding(8)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+                            }
+                            Text("使用手机扫码诊断")
+                                .font(AppTypography.caption)
+                                .foregroundStyle(.secondary)
+                            if let url = URL(string: res.diagnosisURLString) {
+                                Link("在浏览器中打开诊断页面", destination: url)
+                                    .font(AppTypography.captionMedium)
+                            }
                         }
                     }
+                    .transition(AppMotion.subtleRise)
                 }
             }
+            .animation(AppMotion.contentFade, value: appState.isRunningDiagnosis)
 
             HStack {
-                Button("重新检测") {
+                Button {
                     Task { await appState.runNetworkDiagnosis() }
+                } label: {
+                    Label("重新检测", systemImage: "arrow.clockwise")
+                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
+                .controlSize(.regular)
                 .disabled(appState.isRunningDiagnosis)
 
                 Spacer()
 
-                Button("关闭") {
+                Button {
                     dismiss()
+                } label: {
+                    Text("关闭")
+                        .font(AppTypography.buttonLabel)
                 }
-                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
-        .frame(width: 540)
+        .frame(width: 550)
     }
 
     private func diagRow(_ title: String, ok: Bool, detail: String? = nil, neutral: Bool = false) -> some View {
         HStack {
             Image(systemName: ok ? "checkmark.circle.fill" : (neutral ? "minus.circle" : "xmark.circle.fill"))
-                .foregroundStyle(ok ? (neutral ? Color.blue : Color.green) : Color.secondary)
+                .foregroundStyle(ok ? (neutral ? AppDesign.accentBlue : AppDesign.successGreen) : Color.secondary)
             Text(title)
-                .font(.caption)
+                .font(AppTypography.caption)
             Spacer()
             if let detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.caption.monospaced())
+                    .font(AppTypography.mono)
                     .foregroundStyle(.secondary)
             } else {
                 Text(ok ? "是" : "否")
-                    .font(.caption.weight(.medium))
+                    .font(AppTypography.captionMedium)
                     .foregroundStyle(ok ? .primary : .secondary)
             }
         }
@@ -123,31 +139,18 @@ public struct AboutSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.0, green: 0.25, blue: 0.55), Color(red: 0.04, green: 0.45, blue: 0.80)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 52, height: 52)
-                    Image(systemName: "network.badge.shield.half.filled")
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+                AppIconBadge(systemName: "network.badge.shield.half.filled", size: 48, cornerRadius: 12)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("ZJU Connect for Mac v\(AppState.appVersion)")
-                        .font(.title3.weight(.semibold))
+                        .font(AppTypography.sheetTitle)
                     Text("原生 Apple Silicon (M 系列芯片) SwiftUI 客户端 · LGPL-3.0")
-                        .font(.caption)
+                        .font(AppTypography.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Divider()
+            Divider().opacity(0.45)
 
             VStack(alignment: .leading, spacing: 10) {
                 creditItem(
@@ -168,15 +171,19 @@ public struct AboutSheet: View {
             }
 
             Text("注：内置上游核心程序均以未修改的独立子进程方式调用，完整开源协议文本随应用程序包附带于 Resources/Licenses 目录。")
-                .font(.caption)
+                .font(AppTypography.caption)
                 .foregroundStyle(.secondary)
 
             HStack {
                 Spacer()
-                Button("关闭") {
+                Button {
                     dismiss()
+                } label: {
+                    Text("关闭")
+                        .font(AppTypography.buttonLabel)
                 }
-                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -187,13 +194,13 @@ public struct AboutSheet: View {
     private func creditItem(name: String, desc: String, url: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name)
-                .font(.subheadline.weight(.medium))
+                .font(AppTypography.controlLabel)
             Text(desc)
-                .font(.caption)
+                .font(AppTypography.caption)
                 .foregroundStyle(.secondary)
             if let link = URL(string: url) {
                 Link(url, destination: link)
-                    .font(.caption)
+                    .font(AppTypography.caption)
             }
         }
     }
@@ -222,12 +229,23 @@ private enum GuideTopic: String, CaseIterable, Identifiable {
 @MainActor
 private final class GuideTopicModel: ObservableObject {
     @Published var topic: GuideTopic = .quickStart
+    @Published var movingForward: Bool = true
+
+    func select(_ next: GuideTopic) {
+        let all = GuideTopic.allCases
+        let oldIdx = all.firstIndex(of: topic) ?? 0
+        let newIdx = all.firstIndex(of: next) ?? 0
+        guard oldIdx != newIdx else { return }
+        movingForward = newIdx > oldIdx
+        topic = next
+    }
 }
 
 public struct GuideSheet: View {
     @ObservedObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = GuideTopicModel()
+    @Namespace private var guidePillNamespace
 
     public init(appState: AppState) {
         self.appState = appState
@@ -235,38 +253,20 @@ public struct GuideSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.01, green: 0.24, blue: 0.56), Color(red: 0.06, green: 0.50, blue: 0.86)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 38, height: 38)
-                    Image(systemName: "book.pages.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+            UnifiedSheetHeader(
+                icon: "book.pages.fill",
+                title: "使用指南与常见问题",
+                subtitle: "随时可通过底部「指南」按钮或顶部「帮助 → 使用指南」再次打开"
+            )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("使用指南与常见问题")
-                        .font(.headline)
-                    Text("随时可通过底部「指南」按钮或顶部「帮助 → 使用指南」再次打开")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-
-            // Topic Switcher Capsule
+            // Topic Switcher Capsule with Sliding Indicator
             HStack(spacing: 4) {
                 ForEach(GuideTopic.allCases) { item in
                     let active = model.topic == item
                     Button {
-                        model.topic = item
+                        withAnimation(AppMotion.tabSwitch) {
+                            model.select(item)
+                        }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: item.icon)
@@ -276,12 +276,16 @@ public struct GuideSheet: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .foregroundStyle(active ? .primary : .secondary)
+                        .foregroundStyle(active ? .white : .secondary)
                         .background {
                             if active {
-                                Capsule().fill(Color.accentColor.opacity(0.20))
+                                Capsule()
+                                    .fill(AppDesign.accentBlue)
+                                    .shadow(color: AppDesign.accentBlue.opacity(0.28), radius: 4, y: 1)
+                                    .matchedGeometryEffect(id: "activeGuideTopic", in: guidePillNamespace)
                             }
                         }
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -289,94 +293,106 @@ public struct GuideSheet: View {
             .padding(4)
             .liquidGlassCapsule()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    switch model.topic {
-                    case .quickStart:
-                        guideCard(
-                            step: "1",
-                            title: "填写浙大网络账号与密码",
-                            body: "点击主界面底部的「设置」→「通用」，填写学号/工号及网络密码（注意：部分同学的网络密码与浙大统一身份认证密码不同）。密码会加密保存在 macOS 钥匙串中。"
-                        )
-                        guideCard(
-                            step: "2",
-                            title: "一键连接校外 RVPN",
-                            body: "保持主界面「工作模式」为 RVPN，并确认「接管系统代理」开关处于开启状态。点击「连接服务器」，按弹窗完成图形点选或短信验证码后，即可直接访问 CC98、NexusHD、浙大图书馆等全部校内资源。"
-                        )
-                        guideCard(
-                            step: "3",
-                            title: "断开自动还原 & 菜单栏驻留",
-                            body: "关闭主窗口会自动最小化到右上角菜单栏（不会断网）；断开服务器或彻底退出应用时，系统代理会自动清理或恢复为你原本的代理设置。"
-                        )
-                    case .clash:
-                        guideCard(
-                            step: "1",
-                            title: "开启上游 HTTP 代理串联",
-                            body: "打开「设置」→「代理共存」，勾选「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入 Clash 的混合端口，如 http://127.0.0.1:7897），点击「应用」后重连 RVPN。"
-                        )
-                        guideCard(
-                            step: "2",
-                            title: "自动分流，零手写规则",
-                            body: "命中浙大内网与外文学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 RVPN；其余全部流量自动转发给 Clash 分流，实现校内网与科学上网完美共存。"
-                        )
-                        guideCard(
-                            step: "3",
-                            title: "Clash 未开或中途退出也不断网",
-                            body: "内置智能中继会实时检测上游端口：若 Clash 未运行或中途被关闭，非校网流量会毫秒级自动回退为直连并弹窗提醒；重新启动 Clash 后自动无缝切回，无需重连 RVPN。如 Clash 开启了「系统代理守卫」，建议在 Clash 设置里关闭它以免互抢代理。"
-                        )
-                    case .tun:
-                        guideCard(
-                            step: "1",
-                            title: "什么时候使用 TUN 全局模式？",
-                            body: "如果你需要让不支持 HTTP/SOCKS5 系统代理的软件（如数据库客户端、游戏、终端直连校内 IP 或内网开发工具）也能直接访问校内网，可以勾选主界面的「TUN 全局模式」。"
-                        )
-                        guideCard(
-                            step: "2",
-                            title: "权限与断开说明",
-                            body: "开启 TUN 模式创建虚拟网卡和系统路由需要管理员权限：连接时会弹出一次 macOS 授权窗口（支持 Touch ID），断开或退出时会自动清理，无需二次输入密码。"
-                        )
-                        guideCard(
-                            step: "3",
-                            title: "终端代理快捷命令",
-                            body: "若不开 TUN 模式、只希望终端临时走校内网，可直接点主界面底部或菜单栏的「复制终端代理」，在 Terminal 粘贴执行即可。"
-                        )
-                    case .campus:
-                        guideCard(
-                            step: "1",
-                            title: "网页认证登录（ZJUWLAN / 宿舍网）",
-                            body: "将工作模式切换为「网页认证登录」，一般保持网络接口为「默认」点击「登录」即可；如果同时插着网线又连着 Wi-Fi，可点「刷新」指定要认证的网卡。海宁国际校区可在「设置 → 网页认证」中开启海宁校区选项。"
-                        )
-                        guideCard(
-                            step: "2",
-                            title: "有线网 L2TP 首次配置",
-                            body: "浙大校园有线网使用无 IPsec 的 L2TP 协议。首次使用请点击主界面或顶部菜单「高级 → 创建 L2TP VPN」：软件会自动写入 /etc/ppp/options (l2tpnoipsec) 并生成 .mobileconfig 描述文件，在「系统设置 → 描述文件/设备管理」安装后即可一键连接。"
-                        )
-                        guideCard(
-                            step: "3",
-                            title: "静态路由（L2TP 校网直连加速）",
-                            body: "在校园有线网下点击「设置静态路由」可一键添加 11 条浙大校网静态路由，提升校内 RDP / NHD 访问速度。"
-                        )
+            ZStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        switch model.topic {
+                        case .quickStart:
+                            guideCard(
+                                step: "1",
+                                title: "填写浙大网络账号与密码",
+                                body: "点击主界面底部的「设置」→「通用」，填写学号/工号及网络密码（注意：部分同学的网络密码与浙大统一身份认证密码不同）。密码会加密保存在 macOS 钥匙串中。"
+                            )
+                            guideCard(
+                                step: "2",
+                                title: "一键连接校外 RVPN",
+                                body: "保持主界面「工作模式」为 RVPN，并确认「接管系统代理」开关处于开启状态。点击「连接服务器」，按弹窗完成图形点选或短信验证码后，即可直接访问 CC98、NexusHD、浙大图书馆等全部校内资源。"
+                            )
+                            guideCard(
+                                step: "3",
+                                title: "断开自动还原 & 菜单栏驻留",
+                                body: "关闭主窗口会自动最小化到右上角菜单栏（不会断网）；断开服务器或彻底退出应用时，系统代理会自动清理或恢复为你原本的代理设置。"
+                            )
+                        case .clash:
+                            guideCard(
+                                step: "1",
+                                title: "开启上游 HTTP 代理串联",
+                                body: "打开「设置」→「代理共存」，勾选「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入 Clash 的混合端口，如 http://127.0.0.1:7897），点击「应用」后重连 RVPN。"
+                            )
+                            guideCard(
+                                step: "2",
+                                title: "自动分流，零手写规则",
+                                body: "命中浙大内网与外文学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 RVPN；其余全部流量自动转发给 Clash 分流，实现校内网与科学上网完美共存。"
+                            )
+                            guideCard(
+                                step: "3",
+                                title: "Clash 未开或中途退出也不断网",
+                                body: "内置智能中继会实时检测上游端口：若 Clash 未运行或中途被关闭，非校网流量会毫秒级自动回退为直连并弹窗提醒；重新启动 Clash 后自动无缝切回，无需重连 RVPN。如 Clash 开启了「系统代理守卫」，建议在 Clash 设置里关闭它以免互抢代理。"
+                            )
+                        case .tun:
+                            guideCard(
+                                step: "1",
+                                title: "什么时候使用 TUN 全局模式？",
+                                body: "如果你需要让不支持 HTTP/SOCKS5 系统代理的软件（如数据库客户端、游戏、终端直连校内 IP 或内网开发工具）也能直接访问校内网，可以勾选主界面的「TUN 全局模式」。"
+                            )
+                            guideCard(
+                                step: "2",
+                                title: "权限与断开说明",
+                                body: "开启 TUN 模式创建虚拟网卡和系统路由需要管理员权限：连接时会弹出一次 macOS 授权窗口（支持 Touch ID），断开或退出时会自动清理，无需二次输入密码。"
+                            )
+                            guideCard(
+                                step: "3",
+                                title: "终端代理快捷命令",
+                                body: "若不开 TUN 模式、只希望终端临时走校内网，可直接点主界面底部或菜单栏的「复制终端代理」，在 Terminal 粘贴执行即可。"
+                            )
+                        case .campus:
+                            guideCard(
+                                step: "1",
+                                title: "网页认证登录（ZJUWLAN / 宿舍网）",
+                                body: "将工作模式切换为「网页认证登录」，一般保持网络接口为「默认」点击「登录」即可；如果同时插着网线又连着 Wi-Fi，可点「刷新」指定要认证的网卡。海宁国际校区可在「设置 → 网页认证」中开启海宁校区选项。"
+                            )
+                            guideCard(
+                                step: "2",
+                                title: "有线网 L2TP 首次配置",
+                                body: "浙大校园有线网使用无 IPsec 的 L2TP 协议。首次使用请点击主界面或顶部菜单「高级 → 创建 L2TP VPN」：软件会自动写入 /etc/ppp/options (l2tpnoipsec) 并生成 .mobileconfig 描述文件，在「系统设置 → 描述文件/设备管理」安装后即可一键连接。"
+                            )
+                            guideCard(
+                                step: "3",
+                                title: "静态路由（L2TP 校网直连加速）",
+                                body: "在校园有线网下点击「设置静态路由」可一键添加 11 条浙大校网静态路由，提升校内 RDP / NHD 访问速度。"
+                            )
+                        }
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .id(model.topic)
+                .transition(AppMotion.directionalSlide(forward: model.movingForward))
             }
-            .frame(height: 290)
+            .frame(height: 294)
+            .clipped()
+            .animation(AppMotion.tabSwitch, value: model.topic)
 
             HStack {
                 Button {
                     dismiss()
-                    appState.showSettings = true
+                    appState.presentSettings()
                 } label: {
                     Label("前往设置", systemImage: "gearshape")
+                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
+                .controlSize(.regular)
 
                 Spacer()
 
-                Button("我知道了") {
+                Button {
                     dismiss()
+                } label: {
+                    Text("我知道了")
+                        .font(AppTypography.buttonLabel)
                 }
-                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -388,17 +404,17 @@ public struct GuideSheet: View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(Color.accentColor.opacity(0.18))
+                    .fill(AppDesign.accentBlue.opacity(0.16))
                     .frame(width: 24, height: 24)
                 Text(step)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.accentColor)
+                    .font(AppTypography.captionMedium)
+                    .foregroundStyle(AppDesign.accentBlue)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(AppTypography.sectionTitle)
                 Text(body)
-                    .font(.caption)
+                    .font(AppTypography.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
