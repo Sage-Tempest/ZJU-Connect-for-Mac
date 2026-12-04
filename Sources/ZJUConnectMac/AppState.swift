@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "2.0.0"
+    public static let appVersion = "2.0.1"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -455,14 +455,17 @@ public final class AppState: ObservableObject {
     }
 
     public func disconnectRVPN(manual: Bool) {
+        guard isRvpnConnected else { return }
         isRvpnManualDisconnect = manual
         rvpnReconnectTask?.cancel()
         rvpnReconnectTask = nil
         pendingChallenge = nil
-        zjuConnectController?.stop(waitForExit: false)
         if manual {
+            isBusy = true
+            onStatusChanged?()
             logManager.append("正在断开 RVPN...")
         }
+        zjuConnectController?.stop(waitForExit: false)
     }
 
     private func handleRvpnEvent(_ event: ZjuConnectEvent, sessionID: UUID) {

@@ -438,4 +438,55 @@ struct CoreTests {
             conn.start(queue: queue)
         }
     }
+
+    @Test("PrivilegedStreamingSession streams stdout, accepts interactive stdin, and stops cleanly via cmd.fifo")
+    func streamingSessionLifecycle() async throws {
+        let session = try PrivilegedStreamingSession()
+
+        final class SessionRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var output = ""
+            private var exitCode: Int32?
+            func append(_ data: Data) {
+                if let s = String(data: data, encoding: .utf8) {
+                    lock.withLock { output += s }
+                }
+            }
+            func setExit(_ code: Int32) { lock.withLock { exitCode = code } }
+            func snapshot() -> (String, Int32?) { lock.withLock { (output, exitCode) } }
+        }
+        let rec = SessionRecorder()
+        session.onOutputData = { rec.append($0) }
+        session.onTerminated = { rec.setExit($0) }
+
+        // Child prints prompt, reads one line from stdin, prints echo, then waits for STOP
+        try await session.start(
+            executablePath: "/bin/zsh",
+            arguments: ["-c", "echo 'READY_PROMPT'; read line; echo \"GOT:$line\"; sleep 30"],
+            privileged: false
+        )
+
+        // Wait for READY_PROMPT
+        for _ in 0..<30 {
+            if rec.snapshot().0.contains("READY_PROMPT") { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(rec.snapshot().0.contains("READY_PROMPT"))
+
+        // Send interactive input via in.fifo
+        session.writeInput("654321\n")
+        for _ in 0..<30 {
+            if rec.snapshot().0.contains("GOT:654321") { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(rec.snapshot().0.contains("GOT:654321"))
+
+        // Stop cleanly via cmd.fifo
+        session.stop(waitForExit: false)
+        for _ in 0..<40 {
+            if rec.snapshot().1 != nil { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(rec.snapshot().1 != nil)
+    }
 }

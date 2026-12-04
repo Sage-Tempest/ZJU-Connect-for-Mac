@@ -127,18 +127,23 @@ public enum ShellRunner {
 }
 
 /// Manages a root-privileged long-running CLI process (such as `zju-connect --tun-mode`)
-/// using private FIFOs and a log file, requiring only ONE macOS administrator authorization
-/// prompt on start and ZERO prompts on stop, while supporting real-time stdout streaming
-/// and interactive stdin (SMS/captcha/randcode).
+/// using private FIFOs and a log file hosted directly inside a single `osascript` privileged
+/// session (no broken `nohup &` detachment under macOS `authtrampoline`).
+///
+/// Requires only ONE macOS administrator authorization prompt on start and ZERO prompts on stop,
+/// streams stdout/stderr live, supports interactive stdin (SMS/captcha/randcode), and guarantees
+/// clean termination callbacks without ever hanging the UI.
 public final class PrivilegedStreamingSession: @unchecked Sendable {
     private let sessionDir: URL
     private let stdinFifoURL: URL
     private let cmdFifoURL: URL
     private let outLogURL: URL
+    private let startedMarkerURL: URL
     private let exitMarkerURL: URL
     private let wrapperScriptURL: URL
 
     private let lock = NSLock()
+    private var hostProcess: Process?
     private var stdinWriteFD: Int32 = -1
     private var cmdWriteFD: Int32 = -1
     private var monitorTimer: DispatchSourceTimer?
@@ -151,13 +156,15 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     public var onTerminated: (@Sendable (Int32) -> Void)?
 
     public init() throws {
-        let base = FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("zjuconnect-tun-\(UUID().uuidString)", isDirectory: true)
+        // Use /tmp instead of per-user /var/folders so root authtrampoline never hits per-user TMPDIR quirks
+        let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("zjuconnect-tun-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         self.sessionDir = dir
         self.stdinFifoURL = dir.appendingPathComponent("in.fifo")
         self.cmdFifoURL = dir.appendingPathComponent("cmd.fifo")
         self.outLogURL = dir.appendingPathComponent("out.log")
+        self.startedMarkerURL = dir.appendingPathComponent("started.flag")
         self.exitMarkerURL = dir.appendingPathComponent("exit.code")
         self.wrapperScriptURL = dir.appendingPathComponent("runner.sh")
 
@@ -171,12 +178,15 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         FileManager.default.createFile(atPath: outLogURL.path, contents: nil, attributes: [.posixPermissions: 0o644])
     }
 
-    public func start(executablePath: String, arguments: [String]) async throws {
+    public func start(executablePath: String, arguments: [String], privileged: Bool = true) async throws {
         let quotedCmd = ([executablePath] + arguments).map { ShellRunner.shellQuote($0) }.joined(separator: " ")
+        let uid = getuid()
+        let gid = getgid()
 
-        // Background supervisor runs as root: starts child with stdin=in.fifo, stdout+stderr=out.log,
-        // listens on cmd.fifo for "STOP", forwards SIGTERM -> SIGKILL cleanly, records exit status,
-        // and cleans up sessionDir after a short grace window if the app already exited.
+        // Runs in the foreground of the authorized osascript session so macOS authtrampoline
+        // never reaps the child prematurely. Writes started.flag immediately upon root execution,
+        // streams child stdout+stderr to out.log, listens on cmd.fifo for STOP, and fixes ownership
+        // of client_data.json / graph_code.jpg so non-TUN runs stay writable.
         let wrapperScript = """
         #!/bin/zsh
         set +e
@@ -184,7 +194,11 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         IN_FIFO=\(ShellRunner.shellQuote(stdinFifoURL.path))
         CMD_FIFO=\(ShellRunner.shellQuote(cmdFifoURL.path))
         OUT_LOG=\(ShellRunner.shellQuote(outLogURL.path))
+        STARTED_FILE=\(ShellRunner.shellQuote(startedMarkerURL.path))
         EXIT_FILE=\(ShellRunner.shellQuote(exitMarkerURL.path))
+        APP_SUPPORT=\(ShellRunner.shellQuote(BinaryLocator.appSupportDirectory.path))
+
+        echo "$$" > "$STARTED_FILE"
 
         \(quotedCmd) < "$IN_FIFO" >> "$OUT_LOG" 2>&1 &
         CHILD_PID=$!
@@ -207,9 +221,9 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         wait "$CHILD_PID"
         STATUS=$?
         kill "$WATCH_PID" 2>/dev/null
+        chown \(uid):\(gid) "$APP_SUPPORT/client_data.json" "$APP_SUPPORT/graph_code.jpg" 2>/dev/null || true
         echo "$STATUS" > "$EXIT_FILE"
-        sleep 2
-        rm -rf "$SESSION_DIR" 2>/dev/null
+        exit $STATUS
         """
 
         try wrapperScript.write(to: wrapperScriptURL, atomically: true, encoding: .utf8)
@@ -231,25 +245,109 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
             self.cmdWriteFD = cmdFD
         }
 
-        let launchCmd = "nohup /bin/zsh \(ShellRunner.shellQuote(wrapperScriptURL.path)) >/dev/null 2>&1 &"
-        let result = await ShellRunner.runPrivilegedShellScript(
-            launchCmd,
-            prompt: "ZJU Connect for Mac 需要管理员权限以启用 TUN 虚拟网卡和系统路由。"
-        )
+        let proc = Process()
+        let errPipe = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = errPipe
 
-        if result.exitCode != 0 {
-            closeDescriptors()
-            cleanupFiles()
-            let errMsg = result.stderr.isEmpty ? "管理员授权被取消或失败" : result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw NSError(domain: "PrivilegedStreamingSession", code: Int(result.exitCode), userInfo: [
-                NSLocalizedDescriptionKey: errMsg
-            ])
+        if privileged {
+            let launchCmd = "/bin/zsh \(ShellRunner.shellQuote(wrapperScriptURL.path))"
+            let escapedCmd = ShellRunner.appleScriptEscape(launchCmd)
+            let escapedPrompt = ShellRunner.appleScriptEscape("ZJU Connect for Mac 需要管理员权限以启用 TUN 虚拟网卡和系统路由。")
+            let appleScript = "do shell script \"\(escapedCmd)\" with prompt \"\(escapedPrompt)\" with administrator privileges"
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            proc.arguments = ["-e", appleScript]
+        } else {
+            proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            proc.arguments = [wrapperScriptURL.path]
         }
 
-        lock.withLock {
-            self.isStarted = true
+        final class StartGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var completed = false
+            private var stderrText = ""
+            func appendErr(_ s: String) { lock.withLock { stderrText += s } }
+            func getErr() -> String { lock.withLock { stderrText } }
+            func tryComplete() -> Bool {
+                lock.withLock {
+                    if completed { return false }
+                    completed = true
+                    return true
+                }
+            }
         }
-        startMonitoring()
+        let startGate = StartGate()
+
+        errPipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            if let s = String(data: data, encoding: .utf8) {
+                startGate.appendErr(s)
+            }
+        }
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            proc.terminationHandler = { [weak self] finishedProc in
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                guard let self else { return }
+
+                // If host process exited BEFORE runner.sh wrote started.flag, user cancelled auth or launch failed
+                if startGate.tryComplete() {
+                    let rawErr = startGate.getErr().trimmingCharacters(in: .whitespacesAndNewlines)
+                    let msg: String
+                    if rawErr.contains("-128") || rawErr.localizedCaseInsensitiveContains("cancel") {
+                        msg = "已取消管理员授权"
+                    } else if !rawErr.isEmpty {
+                        msg = rawErr
+                    } else {
+                        msg = "管理员授权失败或进程意外退出（退出码 \(finishedProc.terminationStatus)）"
+                    }
+                    self.closeDescriptors()
+                    self.cleanupFiles()
+                    continuation.resume(throwing: NSError(domain: "PrivilegedStreamingSession", code: Int(finishedProc.terminationStatus), userInfo: [
+                        NSLocalizedDescriptionKey: msg
+                    ]))
+                    return
+                }
+
+                // Normal post-start exit: drain log & notify termination cleanly
+                self.handleFinalExit(fallbackStatus: finishedProc.terminationStatus)
+            }
+
+            do {
+                try proc.run()
+            } catch {
+                if startGate.tryComplete() {
+                    self.closeDescriptors()
+                    self.cleanupFiles()
+                    continuation.resume(throwing: error)
+                }
+                return
+            }
+
+            self.lock.withLock {
+                self.hostProcess = proc
+            }
+
+            // Poll for started.flag (appears immediately once user approves Touch ID / password)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else { return }
+                while proc.isRunning {
+                    if FileManager.default.fileExists(atPath: self.startedMarkerURL.path) {
+                        if startGate.tryComplete() {
+                            self.lock.withLock { self.isStarted = true }
+                            self.startMonitoring()
+                            continuation.resume(returning: ())
+                        }
+                        return
+                    }
+                    Thread.sleep(forTimeInterval: 0.08)
+                }
+            }
+        }
     }
 
     public func writeInput(_ text: String) {
@@ -264,10 +362,10 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     }
 
     public func stop(waitForExit: Bool = false) {
-        let fd: Int32 = lock.withLock {
-            if isStopped { return -1 }
+        let (fd, proc): (Int32, Process?) = lock.withLock {
+            if isStopped { return (-1, hostProcess) }
             isStopped = true
-            return cmdWriteFD
+            return (cmdWriteFD, hostProcess)
         }
 
         if fd >= 0 {
@@ -280,22 +378,38 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         }
 
         if waitForExit {
-            // Wait up to 1.8s synchronously during app termination so root child exits cleanly
-            let deadline = Date().addingTimeInterval(1.8)
+            let deadline = Date().addingTimeInterval(2.0)
             while Date() < deadline {
-                if FileManager.default.fileExists(atPath: exitMarkerURL.path) {
+                let exited = lock.withLock { didReportExit }
+                if exited || !(proc?.isRunning ?? false) {
                     break
                 }
                 Thread.sleep(forTimeInterval: 0.08)
+            }
+            if let proc, proc.isRunning {
+                proc.terminate()
+            }
+            handleFinalExit(fallbackStatus: 0)
+        } else {
+            // Safety watchdog: never let UI hang if root process somehow failed to acknowledge STOP
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self else { return }
+                let alreadyDone = self.lock.withLock { self.didReportExit }
+                if !alreadyDone {
+                    if let p = self.lock.withLock({ self.hostProcess }), p.isRunning {
+                        p.terminate()
+                    }
+                    self.handleFinalExit(fallbackStatus: -1)
+                }
             }
         }
     }
 
     private func startMonitoring() {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
-        timer.schedule(deadline: .now(), repeating: .milliseconds(120))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(100))
         timer.setEventHandler { [weak self] in
-            self?.pollLogAndStatus()
+            self?.drainOutLog()
         }
         lock.withLock {
             self.monitorTimer = timer
@@ -303,48 +417,46 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         timer.resume()
     }
 
-    private func pollLogAndStatus() {
-        if let fh = try? FileHandle(forReadingFrom: outLogURL) {
-            defer { try? fh.close() }
-            do {
-                try fh.seek(toOffset: logReadOffset)
-                let newData = fh.readDataToEndOfFile()
-                if !newData.isEmpty {
-                    logReadOffset += UInt64(newData.count)
-                    onOutputData?(newData)
-                }
-            } catch {
-                // Ignore transient seek errors
+    private func drainOutLog() {
+        guard let fh = try? FileHandle(forReadingFrom: outLogURL) else { return }
+        defer { try? fh.close() }
+        do {
+            try fh.seek(toOffset: logReadOffset)
+            let newData = fh.readDataToEndOfFile()
+            if !newData.isEmpty {
+                logReadOffset += UInt64(newData.count)
+                onOutputData?(newData)
             }
+        } catch {
+            // Ignore transient seek errors
+        }
+    }
+
+    private func handleFinalExit(fallbackStatus: Int32) {
+        drainOutLog()
+
+        let code: Int32
+        if let statusText = try? String(contentsOf: exitMarkerURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           let parsed = Int32(statusText) {
+            code = parsed
+        } else {
+            code = fallbackStatus
         }
 
-        if FileManager.default.fileExists(atPath: exitMarkerURL.path) {
-            if let fh = try? FileHandle(forReadingFrom: outLogURL) {
-                defer { try? fh.close() }
-                if (try? fh.seek(toOffset: logReadOffset)) != nil {
-                    let tail = fh.readDataToEndOfFile()
-                    if !tail.isEmpty {
-                        logReadOffset += UInt64(tail.count)
-                        onOutputData?(tail)
-                    }
-                }
-            }
+        let shouldNotify: Bool = lock.withLock {
+            if didReportExit { return false }
+            didReportExit = true
+            monitorTimer?.cancel()
+            monitorTimer = nil
+            hostProcess = nil
+            return true
+        }
 
-            let statusText = (try? String(contentsOf: exitMarkerURL, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "0"
-            let code = Int32(statusText) ?? 0
-
-            let shouldNotify: Bool = lock.withLock {
-                if didReportExit { return false }
-                didReportExit = true
-                monitorTimer?.cancel()
-                monitorTimer = nil
-                return true
-            }
-
-            closeDescriptors()
-            if shouldNotify {
-                onTerminated?(code)
-            }
+        closeDescriptors()
+        cleanupFiles()
+        if shouldNotify {
+            onTerminated?(code)
         }
     }
 
@@ -366,17 +478,11 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     }
 
     deinit {
-        let started = lock.withLock { isStarted }
         stop(waitForExit: false)
         lock.withLock {
             monitorTimer?.cancel()
             monitorTimer = nil
         }
         closeDescriptors()
-        // If root supervisor was never launched, clean up immediately;
-        // otherwise let runner.sh delete sessionDir after wait finishes so STOP is never lost.
-        if !started {
-            cleanupFiles()
-        }
     }
 }
