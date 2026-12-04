@@ -234,12 +234,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         toggleItem.isEnabled = !appState.isBusy
         menu.addItem(toggleItem)
 
-        if appState.mode == .rvpn && appState.isRvpnConnected && !appState.settings.tunMode {
+        if appState.mode == .rvpn && appState.isRvpnConnected && appState.isRvpnReady && !appState.settings.tunMode {
             let proxyTitle = appState.isSystemProxySet
                 ? (appState.backedUpProxySummary != nil ? "恢复原系统代理" : "清除系统代理")
                 : "设置系统代理"
             let proxyItem = NSMenuItem(title: proxyTitle, action: #selector(menuToggleProxy), keyEquivalent: "")
             proxyItem.target = self
+            proxyItem.isEnabled = !appState.isUpdatingProxy
             menu.addItem(proxyItem)
         }
 

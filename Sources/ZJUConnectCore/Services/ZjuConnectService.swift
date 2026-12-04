@@ -284,7 +284,7 @@ public final class ZjuConnectController: @unchecked Sendable {
 
     public init() {}
 
-    public func start(binaryURL: URL, options: ZjuConnectLaunchOptions) async throws {
+    public func start(binaryURL: URL, options: ZjuConnectLaunchOptions, privilegedForTun: Bool = true) async throws {
         stop()
 
         lock.withLock {
@@ -303,7 +303,9 @@ public final class ZjuConnectController: @unchecked Sendable {
             }
             session.onTerminated = { [weak self] code in
                 self?.lock.withLock {
-                    self?.privilegedSession = nil
+                    if self?.privilegedSession === session {
+                        self?.privilegedSession = nil
+                    }
                 }
                 self?.onEvent?(sid, .finished(code))
             }
@@ -313,10 +315,12 @@ public final class ZjuConnectController: @unchecked Sendable {
             }
 
             do {
-                try await session.start(executablePath: binaryURL.path, arguments: args)
+                try await session.start(executablePath: binaryURL.path, arguments: args, privileged: privilegedForTun)
             } catch {
                 lock.withLock {
-                    self.privilegedSession = nil
+                    if self.privilegedSession === session {
+                        self.privilegedSession = nil
+                    }
                 }
                 throw error
             }
@@ -384,13 +388,17 @@ public final class ZjuConnectController: @unchecked Sendable {
     }
 
     public func stop(waitForExit: Bool = false) {
+        // Keep `privilegedSession` retained on `self` until `onTerminated` clears it
+        // (unless waiting synchronously on quit) so `terminationHandler` is NEVER lost to early deinit!
         let (proc, priv) = lock.withLock { () -> (Process?, PrivilegedStreamingSession?) in
             isStopping = true
             let p = standardProcess
             let s = privilegedSession
-            standardProcess = nil
-            stdinPipe = nil
-            privilegedSession = nil
+            if waitForExit {
+                standardProcess = nil
+                stdinPipe = nil
+                privilegedSession = nil
+            }
             return (p, s)
         }
 
@@ -401,7 +409,7 @@ public final class ZjuConnectController: @unchecked Sendable {
         if let proc, proc.isRunning {
             proc.terminate()
             if waitForExit {
-                let deadline = Date().addingTimeInterval(1.2)
+                let deadline = Date().addingTimeInterval(1.5)
                 while proc.isRunning && Date() < deadline {
                     Thread.sleep(forTimeInterval: 0.05)
                 }
@@ -409,7 +417,7 @@ public final class ZjuConnectController: @unchecked Sendable {
                     kill(proc.processIdentifier, SIGKILL)
                 }
             } else {
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
                     if proc.isRunning {
                         kill(proc.processIdentifier, SIGKILL)
                     }

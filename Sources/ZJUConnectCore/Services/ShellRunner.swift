@@ -207,9 +207,9 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
           while IFS= read -r line; do
             if [ "$line" = "STOP" ]; then
               kill -TERM "$CHILD_PID" 2>/dev/null
-              for i in 1 2 3 4 5 6 7 8 9 10; do
+              for i in $(seq 1 20); do
                 kill -0 "$CHILD_PID" 2>/dev/null || break
-                sleep 0.15
+                sleep 0.2
               done
               kill -KILL "$CHILD_PID" 2>/dev/null
               break
@@ -384,7 +384,7 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         }
 
         if waitForExit {
-            let deadline = Date().addingTimeInterval(2.0)
+            let deadline = Date().addingTimeInterval(4.5)
             while Date() < deadline {
                 let exited = lock.withLock { didReportExit }
                 if exited || !(proc?.isRunning ?? false) {
@@ -397,9 +397,9 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
             }
             handleFinalExit(fallbackStatus: 0)
         } else {
-            // Safety watchdog: never let UI hang if root process somehow failed to acknowledge STOP
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                guard let self else { return }
+            // Retain `self` in the watchdog so the session stays alive until exit callback completes,
+            // guaranteeing onTerminated always fires even if caller drops its reference early.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5.0) {
                 let alreadyDone = self.lock.withLock { self.didReportExit }
                 if !alreadyDone {
                     if let p = self.lock.withLock({ self.hostProcess }), p.isRunning {

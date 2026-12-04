@@ -447,13 +447,13 @@ public struct MainView: View {
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: {
-                        if appState.isRvpnConnected {
+                        if appState.isRvpnConnected && appState.isRvpnReady {
                             return appState.isSystemProxySet
                         }
                         return appState.settings.autoSetProxy
                     },
                     set: { newVal in
-                        if appState.isRvpnConnected {
+                        if appState.isRvpnConnected && appState.isRvpnReady {
                             Task {
                                 if newVal {
                                     await appState.enableSystemProxy(askOverwrite: true)
@@ -472,7 +472,12 @@ public struct MainView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()
-                .disabled(appState.settings.tunMode || appState.isBusy || appState.isUpdatingProxy)
+                .disabled(
+                    appState.settings.tunMode
+                    || appState.isBusy
+                    || appState.isUpdatingProxy
+                    || (appState.isRvpnConnected && !appState.isRvpnReady)
+                )
             }
 
             Divider().opacity(0.35)
@@ -710,6 +715,9 @@ public struct MainView: View {
             return "TUN 模式下已由虚拟网卡接管"
         }
         if appState.isRvpnConnected {
+            if !appState.isRvpnReady {
+                return appState.settings.autoSetProxy ? "等待连接就绪后自动接管..." : "认证中（未开启自动接管）"
+            }
             if appState.isSystemProxySet {
                 if let backup = appState.backedUpProxySummary {
                     return "已接管（断开时恢复 \(backup)）"

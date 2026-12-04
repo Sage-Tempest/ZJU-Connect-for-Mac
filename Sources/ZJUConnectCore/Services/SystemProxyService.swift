@@ -80,13 +80,41 @@ public enum SystemProxyService {
         return httpEnabled || httpsEnabled || socksEnabled
     }
 
-    /// Detects an active non-ZJU-Connect HTTP proxy (e.g. Clash 127.0.0.1:7897) from either
-    /// the saved pre-ZJUConnect snapshot or the live macOS system proxy table.
+    /// Common local HTTP proxy ports used by Clash Verge / Mihomo / ClashX / Surge / v2rayA etc.
+    private static let commonLocalProxyPorts: [UInt16] = [7897, 7890, 7891, 1087, 6152, 20171]
+
+    /// Detects an active non-ZJU-Connect HTTP proxy (e.g. Clash 127.0.0.1:7897) from:
+    /// 1. the saved pre-ZJUConnect snapshot,
+    /// 2. the live macOS system proxy table, or
+    /// 3. fast loopback probe on common local proxy ports (covers Clash TUN mode / no system proxy).
     public static func detectExternalHTTPProxyURL(excludingHTTPPort: Int, excludingSocksPort: Int) -> String? {
-        if let saved = loadSavedSnapshot(), let url = saved.primaryHTTPProxyURL {
+        if let saved = loadSavedSnapshot(), let url = saved.primaryHTTPProxyURL,
+           !isExcludedOwnURL(url, excludingHTTPPort: excludingHTTPPort, excludingSocksPort: excludingSocksPort) {
             return url
         }
 
+        if let live = activeExternalSystemHTTPProxyURL(
+            excludingHTTPPort: excludingHTTPPort,
+            excludingSocksPort: excludingSocksPort
+        ) {
+            return live
+        }
+
+        for port in commonLocalProxyPorts {
+            let pInt = Int(port)
+            if pInt == excludingHTTPPort || pInt == excludingSocksPort {
+                continue
+            }
+            if UpstreamProxyRelay.probeTCPSync(host: "127.0.0.1", port: port, timeoutMs: 120) {
+                return "http://127.0.0.1:\(port)"
+            }
+        }
+
+        return nil
+    }
+
+    /// Returns the currently active external HTTP/HTTPS proxy URL from macOS system proxy table, if any.
+    public static func activeExternalSystemHTTPProxyURL(excludingHTTPPort: Int, excludingSocksPort: Int) -> String? {
         guard let proxies = SCDynamicStoreCopyProxies(nil) as? [String: Any] else {
             return nil
         }
@@ -108,6 +136,36 @@ public enum SystemProxyService {
         }
 
         return nil
+    }
+
+    /// Returns a human-readable summary of any active external macOS system proxy (HTTP/HTTPS/SOCKS5).
+    public static func activeExternalSystemProxySummary(excludingHTTPPort: Int, excludingSocksPort: Int) -> String? {
+        if let httpURL = activeExternalSystemHTTPProxyURL(
+            excludingHTTPPort: excludingHTTPPort,
+            excludingSocksPort: excludingSocksPort
+        ) {
+            return httpURL
+        }
+        guard let proxies = SCDynamicStoreCopyProxies(nil) as? [String: Any] else {
+            return nil
+        }
+        if (proxies[kSCPropNetProxiesSOCKSEnable as String] as? Int ?? 0) == 1,
+           let host = proxies[kSCPropNetProxiesSOCKSProxy as String] as? String,
+           let port = proxies[kSCPropNetProxiesSOCKSPort as String] as? Int,
+           !host.isEmpty, port > 0,
+           !(isLocalhost(host) && (port == excludingHTTPPort || port == excludingSocksPort)) {
+            return "socks5://\(host):\(port)"
+        }
+        return nil
+    }
+
+    private static func isExcludedOwnURL(_ urlString: String, excludingHTTPPort: Int, excludingSocksPort: Int) -> Bool {
+        guard let url = URL(string: urlString),
+              let host = url.host,
+              let port = url.port else {
+            return false
+        }
+        return isLocalhost(host) && (port == excludingHTTPPort || port == excludingSocksPort)
     }
 
     private static func isLocalhost(_ host: String) -> Bool {

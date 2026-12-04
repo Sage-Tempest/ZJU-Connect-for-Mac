@@ -370,6 +370,16 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
                         self.bridgeBidirectionally(client, remote)
                     })
                 }
+            case .waiting(let err):
+                // Fail fast on definitive unreachable / refused errors instead of waiting 10s
+                if case .posix(let code) = err,
+                   code == .ECONNREFUSED || code == .EHOSTUNREACH || code == .ENETUNREACH {
+                    remote.stateUpdateHandler = nil
+                    if once.tryClaim() {
+                        remote.cancel()
+                        self.sendErrorAndClose(client, status: "502 Bad Gateway")
+                    }
+                }
             case .failed:
                 remote.stateUpdateHandler = nil
                 if once.tryClaim() {
@@ -391,37 +401,75 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
         })
     }
 
-    private func bridgeBidirectionally(_ a: NWConnection, _ b: NWConnection) {
-        pipeOneWay(from: a, to: b)
-        pipeOneWay(from: b, to: a)
+    private final class BidirectionalCloseState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var remainingDirections = 2
+        private var aborted = false
+
+        func markDirectionFinished() -> Bool {
+            lock.withLock {
+                if aborted { return false }
+                remainingDirections -= 1
+                return remainingDirections <= 0
+            }
+        }
+
+        func markAborted() -> Bool {
+            lock.withLock {
+                if aborted { return false }
+                aborted = true
+                return true
+            }
+        }
     }
 
-    private func pipeOneWay(from source: NWConnection, to destination: NWConnection) {
+    private func bridgeBidirectionally(_ a: NWConnection, _ b: NWConnection) {
+        let closeState = BidirectionalCloseState()
+        pipeOneWay(from: a, to: b, closeState: closeState)
+        pipeOneWay(from: b, to: a, closeState: closeState)
+    }
+
+    private func pipeOneWay(from source: NWConnection, to destination: NWConnection, closeState: BidirectionalCloseState) {
         source.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             let relay = self
             if let data, !data.isEmpty {
                 destination.send(content: data, completion: .contentProcessed { sendError in
                     if sendError != nil {
-                        source.cancel()
-                        destination.cancel()
+                        if closeState.markAborted() {
+                            source.cancel()
+                            destination.cancel()
+                        }
                         return
                     }
                     if isComplete {
+                        // Propagate TCP FIN half-close without aborting the reverse direction
                         destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-                            destination.cancel()
+                            if closeState.markDirectionFinished() {
+                                source.cancel()
+                                destination.cancel()
+                            }
                         })
                     } else {
-                        relay?.pipeOneWay(from: source, to: destination)
+                        relay?.pipeOneWay(from: source, to: destination, closeState: closeState)
                     }
                 })
                 return
             }
 
-            if isComplete || error != nil {
-                destination.cancel()
-                source.cancel()
+            if error != nil {
+                if closeState.markAborted() {
+                    destination.cancel()
+                    source.cancel()
+                }
+            } else if isComplete {
+                destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                    if closeState.markDirectionFinished() {
+                        source.cancel()
+                        destination.cancel()
+                    }
+                })
             } else {
-                relay?.pipeOneWay(from: source, to: destination)
+                relay?.pipeOneWay(from: source, to: destination, closeState: closeState)
             }
         }
     }

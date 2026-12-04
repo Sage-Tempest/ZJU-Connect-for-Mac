@@ -528,4 +528,208 @@ struct CoreTests {
         }
         #expect(totalSize <= 4096 + 1024)
     }
+
+    @Test("ZjuConnectController TUN stop(waitForExit: false) retains session until .finished fires")
+    func tunControllerAsyncStopFiresFinished() async throws {
+        // Create a temporary mock zju-connect script that simulates TUN startup + SIGTERM DNS cleanup.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zjuconnect-tun-ctrl-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockBin = tempDir.appendingPathComponent("mock-zju-connect.sh")
+        let script = """
+        #!/bin/zsh
+        trap 'echo "CleanDnsServer_WiFi"; echo "Shutdown ZJU-Connect success, Bye~"; exit 0' TERM INT
+        echo "VPN client started"
+        while true; do sleep 0.2; done
+        """
+        try script.write(to: mockBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockBin.path)
+
+        let controller = ZjuConnectController()
+        final class EventBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _ready = false
+            private var _finished = false
+            private var _output = ""
+            func record(_ event: ZjuConnectEvent) {
+                lock.withLock {
+                    switch event {
+                    case .ready: _ready = true
+                    case .finished: _finished = true
+                    case .output(let s): _output += s
+                    default: break
+                    }
+                }
+            }
+            func snapshot() -> (ready: Bool, finished: Bool, output: String) {
+                lock.withLock { (_ready, _finished, _output) }
+            }
+        }
+        let box = EventBox()
+        controller.onEvent = { _, ev in box.record(ev) }
+
+        let opts = ZjuConnectLaunchOptions(
+            protocolName: "atrust",
+            username: "testuser",
+            password: "secret",
+            tunMode: true
+        )
+        try await controller.start(binaryURL: mockBin, options: opts, privilegedForTun: false)
+
+        for _ in 0..<40 {
+            if box.snapshot().ready { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(box.snapshot().ready == true)
+
+        // Regression test: previously, stop(waitForExit: false) dropped privilegedSession immediately,
+        // deallocating the session before terminationHandler could fire .finished (causing UI hang).
+        controller.stop(waitForExit: false)
+
+        for _ in 0..<80 {
+            if box.snapshot().finished { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let snap = box.snapshot()
+        #expect(snap.finished == true)
+        #expect(snap.output.contains("Shutdown ZJU-Connect success"))
+    }
+
+    @Test("UpstreamProxyRelay preserves TCP half-close (client FIN before server response)")
+    func relayPreservesTCPHalfClose() async throws {
+        let queue = DispatchQueue(label: "test.relay.halfclose")
+
+        // Target waits until it receives EOF (FIN) from client, THEN sends its response.
+        let targetParams = NWParameters.tcp
+        targetParams.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        let targetListener = try NWListener(using: targetParams)
+        let targetPort = try await startListener(targetListener, queue: queue) { conn in
+            conn.start(queue: queue)
+            final class BodyBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var data = Data()
+                func append(_ d: Data) { lock.withLock { data.append(d) } }
+                func string() -> String { lock.withLock { String(data: data, encoding: .utf8) ?? "" } }
+            }
+            let body = BodyBox()
+            @Sendable func readUntilEOF() {
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { chunk, _, isComplete, _ in
+                    if let chunk, !chunk.isEmpty {
+                        body.append(chunk)
+                    }
+                    if isComplete {
+                        let reply = "AFTER_HALF_CLOSE:\(body.string())"
+                        conn.send(
+                            content: Data(reply.utf8),
+                            contentContext: .finalMessage,
+                            isComplete: true,
+                            completion: .contentProcessed { _ in }
+                        )
+                    } else {
+                        readUntilEOF()
+                    }
+                }
+            }
+            readUntilEOF()
+        }
+        defer { targetListener.cancel() }
+
+        // Start relay pointing to an unused port so it immediately runs in direct-fallback mode.
+        let relay = try #require(UpstreamProxyRelay(upstreamURLString: "http://127.0.0.1:1"))
+        let state = try await relay.start()
+        defer { relay.stop() }
+        #expect(state == .directFallback)
+
+        let conn = NWConnection(
+            to: .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: relay.listenPort)!),
+            using: .tcp
+        )
+        defer { conn.cancel() }
+
+        let response: String = try await withCheckedThrowingContinuation { continuation in
+            final class Collector: @unchecked Sendable {
+                private let lock = NSLock()
+                private var data = Data()
+                private var sentPayload = false
+                private var done = false
+                func append(_ chunk: Data) -> (String, Bool) {
+                    lock.withLock {
+                        data.append(chunk)
+                        return (String(data: data, encoding: .utf8) ?? "", sentPayload)
+                    }
+                }
+                func markSentPayload() -> Bool {
+                    lock.withLock {
+                        if sentPayload { return false }
+                        sentPayload = true
+                        return true
+                    }
+                }
+                func currentText() -> String {
+                    lock.withLock { String(data: data, encoding: .utf8) ?? "" }
+                }
+                func finishOnce(_ block: () -> Void) {
+                    let run = lock.withLock { () -> Bool in
+                        if done { return false }
+                        done = true
+                        return true
+                    }
+                    if run { block() }
+                }
+            }
+            let collector = Collector()
+
+            @Sendable func readLoop() {
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { chunk, _, isComplete, error in
+                    if let chunk, !chunk.isEmpty {
+                        let (text, alreadySent) = collector.append(chunk)
+                        if text.contains("AFTER_HALF_CLOSE:") {
+                            collector.finishOnce { continuation.resume(returning: text) }
+                            return
+                        }
+                        if !alreadySent && text.contains("200 Connection Established\r\n\r\n") && collector.markSentPayload() {
+                            // Send payload followed immediately by TCP half-close FIN (.finalMessage)
+                            conn.send(
+                                content: Data("HALF_CLOSE_BODY".utf8),
+                                contentContext: .finalMessage,
+                                isComplete: true,
+                                completion: .contentProcessed { _ in
+                                    readLoop()
+                                }
+                            )
+                            return
+                        }
+                    }
+                    if isComplete || error != nil {
+                        collector.finishOnce { continuation.resume(returning: collector.currentText()) }
+                    } else {
+                        readLoop()
+                    }
+                }
+            }
+
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .ready:
+                    let req = "CONNECT 127.0.0.1:\(targetPort) HTTP/1.1\r\nHost: 127.0.0.1:\(targetPort)\r\n\r\n"
+                    conn.send(content: Data(req.utf8), completion: .contentProcessed { err in
+                        if let err {
+                            collector.finishOnce { continuation.resume(throwing: err) }
+                        } else {
+                            readLoop()
+                        }
+                    })
+                case .failed(let err):
+                    collector.finishOnce { continuation.resume(throwing: err) }
+                default:
+                    break
+                }
+            }
+            conn.start(queue: queue)
+        }
+
+        #expect(response.contains("AFTER_HALF_CLOSE:HALF_CLOSE_BODY"))
+    }
 }

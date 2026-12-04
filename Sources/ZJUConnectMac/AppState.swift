@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "2.0.3"
+    public static let appVersion = "2.0.4"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -87,6 +87,7 @@ public final class AppState: ObservableObject {
     private var rvpnReconnectTask: Task<Void, Never>?
     private var systemProxyGuardTask: Task<Void, Never>?
     private var proxyGuardRecoveryTimestamps: [Date] = []
+    private var pendingInitialFallbackNoticeAddr: String?
 
     private var l2tpMonitorTask: Task<Void, Never>?
     private var isL2tpReconnecting = false
@@ -211,7 +212,7 @@ public final class AppState: ObservableObject {
         logManager.clear(header: "ZJU Connect for Mac v\(Self.appVersion)\n\(systemInfoLine)")
 
         if newMode != .rvpn && isSystemProxySet {
-            await disableSystemProxy(forceClear: false)
+            await disableSystemProxy(forceClear: false, waitForInFlight: true)
         }
 
         logManager.append("工作模式设置为：\(newMode.rawValue)")
@@ -293,6 +294,7 @@ public final class AppState: ObservableObject {
 
         rvpnReconnectTask?.cancel()
         rvpnReconnectTask = nil
+        pendingInitialFallbackNoticeAddr = nil
         isRvpnLoginError = false
         isRvpnAccessDenied = false
         isRvpnManualDisconnect = false
@@ -308,7 +310,11 @@ public final class AppState: ObservableObject {
         upstreamProxyRelay = nil
         upstreamRelayState = nil
 
-        if !configuredUpstream.isEmpty, let relay = UpstreamProxyRelay(upstreamURLString: configuredUpstream) {
+        if settings.tunMode && settings.proxyAll {
+            if !configuredUpstream.isEmpty {
+                logManager.append("提示：已同时开启 TUN 模式与「代理全部流量」，为避免上游代理路由回环，本次连接自动跳过上游代理转发")
+            }
+        } else if !configuredUpstream.isEmpty, let relay = UpstreamProxyRelay(upstreamURLString: configuredUpstream) {
             do {
                 let state = try await relay.start()
                 activeRelay = relay
@@ -318,6 +324,14 @@ public final class AppState: ObservableObject {
                 logManager.append("启动智能中继失败，回退为直连上游参数：\(error.localizedDescription)")
                 effectiveDialDirectProxy = configuredUpstream
             }
+        }
+
+        if settings.tunMode,
+           let externalProxy = SystemProxyService.activeExternalSystemProxySummary(
+               excludingHTTPPort: settings.httpPort,
+               excludingSocksPort: settings.socks5Port
+           ) {
+            logManager.append("提示：检测到当前系统代理已开启（\(externalProxy)），浏览器等遵守系统代理的应用将优先走该代理；若希望完全由 TUN 虚拟网卡接管，请先关闭其他软件的系统代理")
         }
 
         let options = ZjuConnectLaunchOptions(
@@ -396,18 +410,15 @@ public final class AppState: ObservableObject {
                 let addr = relay.upstreamDisplayAddress
                 logManager.append("提示：未检测到上游代理 \(addr)，非校网流量已自动切换为直连模式（开启上游代理后将自动切回）")
                 postNotification(title: "上游代理未运行，已切为直连", body: "未检测到 \(addr)，非校网已自动直连；启动后将自动切回。")
-                if pendingChallenge == nil {
-                    activeAlert = AlertMessage(
-                        title: "上游代理未运行，已自动切为直连",
-                        message: "未检测到上游代理 \(addr) 在运行。\n非校网流量已自动切换为直连模式，校内外网络均可正常访问；之后随时启动 Clash 等上游代理时将自动无缝切回，无需重连 RVPN。"
-                    )
-                }
+                // Defer the modal alert until RVPN reaches .ready so it never collides with captcha/SMS sheets.
+                pendingInitialFallbackNoticeAddr = addr
             }
         } catch {
             guard self.activeRvpnSessionID == sid else {
                 activeRelay?.stop()
                 return
             }
+            self.pendingInitialFallbackNoticeAddr = nil
             self.upstreamProxyRelay?.stop()
             self.upstreamProxyRelay = nil
             self.upstreamRelayState = nil
@@ -417,6 +428,9 @@ public final class AppState: ObservableObject {
             isRvpnReady = false
             isBusy = false
             onStatusChanged?()
+            if isSystemProxySet || isUpdatingProxy {
+                await disableSystemProxy(forceClear: false, waitForInFlight: true)
+            }
             logManager.append("启动 RVPN 失败：\(error.localizedDescription)")
             showError("启动 RVPN 失败：\n\(error.localizedDescription)")
         }
@@ -457,16 +471,40 @@ public final class AppState: ObservableObject {
 
     public func disconnectRVPN(manual: Bool) {
         guard isRvpnConnected else { return }
+        let wasWaitingForReconnect = (rvpnReconnectTask != nil)
+        let controller = zjuConnectController
         isRvpnManualDisconnect = manual
         rvpnReconnectTask?.cancel()
         rvpnReconnectTask = nil
+        pendingInitialFallbackNoticeAddr = nil
         pendingChallenge = nil
         if manual {
             isBusy = true
             onStatusChanged?()
             logManager.append("正在断开 RVPN...")
         }
-        zjuConnectController?.stop(waitForExit: false)
+        if wasWaitingForReconnect || controller == nil {
+            if let sid = activeRvpnSessionID {
+                handleRvpnFinished(sessionID: sid)
+            } else {
+                isRvpnConnected = false
+                isRvpnReady = false
+                assignedRvpnIP = nil
+                isBusy = false
+                stopSystemProxyGuard()
+                upstreamProxyRelay?.stop()
+                upstreamProxyRelay = nil
+                upstreamRelayState = nil
+                onStatusChanged?()
+                if isSystemProxySet || isUpdatingProxy {
+                    Task { [weak self] in
+                        await self?.disableSystemProxy(forceClear: false, waitForInFlight: true)
+                    }
+                }
+            }
+            return
+        }
+        controller?.stop(waitForExit: false)
     }
 
     private func handleRvpnEvent(_ event: ZjuConnectEvent, sessionID: UUID) {
@@ -491,6 +529,15 @@ public final class AppState: ObservableObject {
                 if settings.autoSetProxy && !settings.tunMode && !isSystemProxySet {
                     Task { [weak self] in
                         await self?.enableSystemProxy(askOverwrite: true)
+                    }
+                }
+                if let addr = pendingInitialFallbackNoticeAddr {
+                    pendingInitialFallbackNoticeAddr = nil
+                    if pendingChallenge == nil && activeAlert == nil {
+                        activeAlert = AlertMessage(
+                            title: "上游代理未运行，已自动切为直连",
+                            message: "未检测到上游代理 \(addr) 在运行。\n非校网流量已自动切换为直连模式，校内外网络均可正常访问；之后随时启动 Clash 等上游代理时将自动无缝切回，无需重连 RVPN。"
+                        )
                     }
                 }
             }
@@ -567,6 +614,7 @@ public final class AppState: ObservableObject {
         isRvpnReady = false
         assignedRvpnIP = nil
         isBusy = false
+        pendingInitialFallbackNoticeAddr = nil
         stopSystemProxyGuard()
         upstreamProxyRelay?.stop()
         upstreamProxyRelay = nil
@@ -581,9 +629,9 @@ public final class AppState: ObservableObject {
             postNotification(title: "RVPN", body: "RVPN 已断开")
         }
 
-        if isSystemProxySet {
+        if isSystemProxySet || isUpdatingProxy {
             Task { [weak self] in
-                await self?.disableSystemProxy()
+                await self?.disableSystemProxy(forceClear: false, waitForInFlight: true)
             }
         }
 
@@ -622,7 +670,7 @@ public final class AppState: ObservableObject {
     }
 
     public func applySystemProxyNow() async {
-        guard !isUpdatingProxy else { return }
+        guard !isUpdatingProxy, isRvpnConnected, !settings.tunMode else { return }
         isUpdatingProxy = true
         defer { isUpdatingProxy = false }
 
@@ -640,6 +688,21 @@ public final class AppState: ObservableObject {
             httpPort: settings.httpPort,
             socks5Port: settings.socks5Port
         )
+
+        // Guard against race: RVPN may have disconnected while `networksetup` was running.
+        guard isRvpnConnected && !settings.tunMode else {
+            let outcome = await SystemProxyService.restoreOrClearSystemProxy(restorePrevious: settings.restorePreviousProxy)
+            isSystemProxySet = false
+            backedUpProxySummary = nil
+            if let restored = outcome.restored {
+                logManager.append("RVPN 已在设置代理期间断开，已自动回滚原有系统代理（\(restored)）")
+            } else {
+                logManager.append("RVPN 已在设置代理期间断开，已自动回滚并清除系统代理")
+            }
+            onStatusChanged?()
+            return
+        }
+
         isSystemProxySet = true
         let list = configured.isEmpty ? "默认网络服务" : configured.joined(separator: "、")
         logManager.append("已设置系统代理（HTTP 127.0.0.1:\(settings.httpPort)，SOCKS5 127.0.0.1:\(settings.socks5Port)），服务：\(list)")
@@ -647,8 +710,22 @@ public final class AppState: ObservableObject {
         onStatusChanged?()
     }
 
-    public func disableSystemProxy(forceClear: Bool = false) async {
+    public func disableSystemProxy(forceClear: Bool = false, waitForInFlight: Bool = false) async {
+        if waitForInFlight {
+            var waited = 0
+            while isUpdatingProxy && waited < 100 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                waited += 1
+            }
+        }
         guard !isUpdatingProxy else { return }
+        if !forceClear && !isSystemProxySet && !SystemProxyService.isPointingToOwnProxy(
+            ownHTTPPort: settings.httpPort,
+            ownSocksPort: settings.socks5Port
+        ) {
+            return
+        }
+
         isUpdatingProxy = true
         defer { isUpdatingProxy = false }
 
@@ -696,11 +773,13 @@ public final class AppState: ObservableObject {
                     }
                     if self.proxyGuardRecoveryTimestamps.count >= 3 {
                         self.stopSystemProxyGuard()
-                        self.logManager.append("警告：检测到其他代理软件（如 Clash Verge 的「系统代理守卫」）正在反复抢占系统代理，已暂停自动守护。请关闭对方的系统代理守卫后重试。")
+                        self.isSystemProxySet = false
+                        self.onStatusChanged?()
+                        self.logManager.append("警告：检测到其他代理软件（如 Clash Verge 的「系统代理守卫」）正在反复抢占系统代理，已暂停自动守护并释放代理接管状态。请关闭对方的系统代理守卫后重新开启「接管系统代理」。")
                         if self.pendingChallenge == nil {
                             self.activeAlert = AlertMessage(
                                 title: "检测到系统代理被反复抢占",
-                                message: "其他代理软件（例如 Clash Verge 的「系统代理守卫」）正在持续覆盖 macOS 系统代理。\n建议在 Clash Verge 设置中关闭「系统代理守卫」，再重新点击「设置系统代理」。"
+                                message: "其他代理软件（例如 Clash Verge 的「系统代理守卫」）正在持续覆盖 macOS 系统代理。\n已自动暂停守护以免互相冲突；建议在 Clash Verge 设置中关闭「系统代理守卫」，再重新开启「接管系统代理」。"
                             )
                         }
                         return
@@ -715,6 +794,10 @@ public final class AppState: ObservableObject {
                             httpPort: self.settings.httpPort,
                             socks5Port: self.settings.socks5Port
                         )
+                        if !self.isRvpnConnected || !self.isSystemProxySet {
+                            _ = await SystemProxyService.restoreOrClearSystemProxy(restorePrevious: self.settings.restorePreviousProxy)
+                            return
+                        }
                         self.logManager.append("检测到系统代理被其他程序清除或修改（如关闭/切换 Clash 系统代理），已自动恢复为 ZJU Connect（127.0.0.1:\(self.settings.httpPort)）")
                     }
                 }
@@ -1077,7 +1160,10 @@ public final class AppState: ObservableObject {
         upstreamProxyRelay = nil
         upstreamRelayState = nil
         zjuConnectController?.stop(waitForExit: true)
-        if isSystemProxySet {
+        if isSystemProxySet || SystemProxyService.isPointingToOwnProxy(
+            ownHTTPPort: settings.httpPort,
+            ownSocksPort: settings.socks5Port
+        ) {
             SystemProxyService.restoreOrClearSystemProxySynchronously(restorePrevious: settings.restorePreviousProxy)
             isSystemProxySet = false
             backedUpProxySummary = nil
