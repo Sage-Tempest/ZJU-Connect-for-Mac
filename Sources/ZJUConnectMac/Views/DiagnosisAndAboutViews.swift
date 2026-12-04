@@ -47,7 +47,7 @@ public struct DiagnosisSheet: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .liquidGlassCard(cornerRadius: 14)
+                        .adaptiveSurfaceCard(cornerRadius: 14)
 
                         VStack(spacing: 8) {
                             if let qrImage = generateQRCode(from: res.diagnosisURLString) {
@@ -152,23 +152,28 @@ public struct AboutSheet: View {
 
             Divider().opacity(0.45)
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 11) {
                 creditItem(
                     name: "ZJU-Connect-for-Windows（功能设计参考）",
                     desc: "原作者 Myth · LGPL-3.0",
                     url: "https://github.com/Mythologyli/ZJU-Connect-for-Windows"
                 )
+                Divider().opacity(0.35)
                 creditItem(
                     name: "zju-connect v1.3.1 (darwin-arm64)",
                     desc: "ZJU RVPN 核心程序（基于 lyc8503/EasierConnect）· AGPL-3.0",
                     url: "https://github.com/Mythologyli/zju-connect"
                 )
+                Divider().opacity(0.35)
                 creditItem(
                     name: "zju-web-login v1.0.3 (macOS-arm64)",
                     desc: "ZJU 网页认证登录工具（原作者 Azuk 443 / Myth）· MIT",
                     url: "https://github.com/Mythologyli/zju-web-login"
                 )
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .adaptiveSurfaceCard(cornerRadius: 14)
 
             Text("注：内置上游核心程序均以未修改的独立子进程方式调用，完整开源协议文本随应用程序包附带于 Resources/Licenses 目录。")
                 .font(AppTypography.caption)
@@ -368,7 +373,7 @@ public struct GuideSheet: View {
                 .id(model.topic)
                 .transition(AppMotion.directionalSlide(forward: model.movingForward))
             }
-            .frame(height: 294)
+            .frame(height: 316)
             .clipped()
             .animation(AppMotion.tabSwitch, value: model.topic)
 
@@ -410,17 +415,18 @@ public struct GuideSheet: View {
                     .font(AppTypography.captionMedium)
                     .foregroundStyle(AppDesign.accentBlue)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(title)
                     .font(AppTypography.sectionTitle)
                 Text(body)
                     .font(AppTypography.body)
+                    .lineSpacing(3)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
-        .liquidGlassCard(cornerRadius: 14)
+        .padding(14)
+        .adaptiveSurfaceCard(cornerRadius: 14)
     }
 }

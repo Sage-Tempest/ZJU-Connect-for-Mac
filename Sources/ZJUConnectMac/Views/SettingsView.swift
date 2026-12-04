@@ -22,11 +22,11 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
 
     var badgeColor: Color {
         switch self {
-        case .common: return .blue
-        case .rvpn: return Color(red: 0.05, green: 0.52, blue: 0.85)
-        case .proxyCoexistence: return .purple
-        case .webLogin: return .teal
-        case .l2tp: return .orange
+        case .common: return AppDesign.accentBlue
+        case .rvpn: return AppDesign.brandBrightBlue
+        case .proxyCoexistence: return AppDesign.proxyViolet
+        case .webLogin: return AppDesign.successGreen
+        case .l2tp: return AppDesign.warningAmber
         }
     }
 }
@@ -196,7 +196,7 @@ public struct SettingsView: View {
             .padding(.vertical, 12)
             .background(.ultraThinMaterial)
         }
-        .frame(width: 680, height: 484)
+        .frame(width: 700, height: 500)
         .sheet(isPresented: $model.showPortForwarding) {
             PortForwardingSheet(
                 tcpPortForwarding: $model.draft.tcpPortForwarding,
@@ -232,7 +232,7 @@ public struct SettingsView: View {
                     .help(model.showPassword ? "隐藏密码" : "显示密码")
                 }
                 Text("注意：网络密码和浙大通行证密码可能不同。")
-                    .font(.caption)
+                    .font(AppTypography.caption)
                     .foregroundStyle(.secondary)
             }
 
@@ -337,14 +337,16 @@ public struct SettingsView: View {
                 }
 
                 Text("未命中校内网与学术数据库的流量自动转发给上游代理（目前仅支持 HTTP 代理，如 Clash 混合端口）。\n若上游代理未启动或中途退出，客户端内置中继会自动无缝切为直连并弹窗提醒；重新启动后自动切回，全程无需重连 RVPN。")
-                    .font(.caption)
+                    .font(AppTypography.caption)
+                    .lineSpacing(2.5)
                     .foregroundStyle(.secondary)
             }
 
             Section("系统代理保护") {
                 Toggle("断开或退出时自动恢复原系统代理", isOn: $model.draft.restorePreviousProxy)
                 Text("连接 RVPN 接管系统代理时会自动备份原有代理配置；断开时若原代理仍在运行则自动还原，若已关闭则自动清空系统代理。")
-                    .font(.caption)
+                    .font(AppTypography.caption)
+                    .lineSpacing(2.5)
                     .foregroundStyle(.secondary)
             }
         }
@@ -370,7 +372,7 @@ public struct SettingsView: View {
                 TextField("L2TP VPN 名称", text: $model.draft.l2tpName)
                     .textFieldStyle(.roundedBorder)
                 Text("建议仅使用英文字母（默认 ZJUVPN），需与 macOS 系统设置中的 VPN 名称一致。")
-                    .font(.caption)
+                    .font(AppTypography.caption)
                     .foregroundStyle(.secondary)
             }
 

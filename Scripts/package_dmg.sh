@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="ZJU Connect for Mac"
 EXEC_NAME="ZJUConnectMac"
-VERSION="2.0.6"
+VERSION="2.0.7"
 BUNDLE_ID="com.zjuconnect.mac"
 
 DIST_DIR="$ROOT_DIR/dist"

@@ -50,13 +50,13 @@ public struct MainView: View {
 
             HStack(spacing: 0) {
                 controlSurface
-                    .frame(width: 416)
+                    .frame(width: 424)
                     .frame(maxHeight: .infinity)
 
                 if appState.showLogDrawer {
                     Divider()
-                        .opacity(0.35)
-                        .padding(.vertical, 14)
+                        .opacity(0.32)
+                        .padding(.vertical, 16)
 
                     LogDrawerView(
                         logManager: appState.logManager,
@@ -67,18 +67,14 @@ public struct MainView: View {
                             }
                         }
                     )
-                    .frame(minWidth: 420, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .clipped()
+                    .transition(.opacity)
                 }
             }
         }
-        .frame(
-            minWidth: appState.showLogDrawer ? 840 : 416,
-            idealWidth: appState.showLogDrawer ? 880 : 416,
-            maxWidth: appState.showLogDrawer ? .infinity : 416,
-            minHeight: 548,
-            idealHeight: 568
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $appState.showSettings) {
             SettingsView(appState: appState)
         }
@@ -244,7 +240,7 @@ public struct MainView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .liquidGlassCard(cornerRadius: 14, tint: AppDesign.warningAmber)
+                    .adaptiveSurfaceCard(cornerRadius: 14, tint: AppDesign.warningAmber)
                 }
                 .buttonStyle(.plain)
                 .transition(AppMotion.subtleRise)
@@ -344,7 +340,7 @@ public struct MainView: View {
             .animation(AppMotion.tabSwitch, value: appState.mode)
             .opacity(appState.modeSelectionDisabled ? 0.65 : 1.0)
 
-            // Mode-Specific Glass Detail Card (with lightweight transition)
+            // Mode-Specific Content Card (Apple HIG: clean adaptive surface avoids Glass-on-Glass)
             ZStack {
                 VStack(alignment: .leading, spacing: 12) {
                     switch appState.mode {
@@ -360,9 +356,9 @@ public struct MainView: View {
                 .transition(AppMotion.subtleRise)
             }
             .animation(AppMotion.contentFade, value: appState.mode)
-            .padding(15)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlassCard(cornerRadius: 18)
+            .adaptiveSurfaceCard(cornerRadius: 16)
 
             Spacer(minLength: 0)
 
@@ -370,7 +366,7 @@ public struct MainView: View {
             if appState.mode == .rvpn {
                 HStack {
                     Text("终端快捷代理")
-                        .font(AppTypography.badge)
+                        .font(AppTypography.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
@@ -388,22 +384,24 @@ public struct MainView: View {
                             uiModel.copiedProxyToast ? "已复制 export 命令" : "复制终端代理命令",
                             systemImage: uiModel.copiedProxyToast ? "checkmark.circle.fill" : "apple.terminal"
                         )
-                        .font(AppTypography.captionMedium)
                     }
-                    .liquidGlassButton()
-                    .controlSize(.mini)
-                    .foregroundStyle(uiModel.copiedProxyToast ? AppDesign.successGreen : AppDesign.accentBlue)
+                    .buttonStyle(
+                        UniformCompactPillButtonStyle(
+                            isActive: uiModel.copiedProxyToast,
+                            accent: AppDesign.successGreen
+                        )
+                    )
                     .help("复制 export http_proxy / https_proxy / all_proxy 命令到剪贴板")
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 2)
                 .transition(.opacity)
             }
 
-            // Unified Native Liquid Glass Bottom Dock (reliable hit-testing & high contrast active state)
+            // Unified Fixed-Geometry Bottom Dock (identical height/width across active & resting states)
             HStack(spacing: 8) {
                 dockGlassButton(
-                    title: appState.showLogDrawer ? "收起" : "日志",
-                    systemName: appState.showLogDrawer ? "sidebar.right" : "terminal",
+                    title: "日志",
+                    systemName: appState.showLogDrawer ? "terminal.fill" : "terminal",
                     isActive: appState.showLogDrawer,
                     help: appState.showLogDrawer ? "收起运行日志 (⌘L)" : "展开运行日志 (⌘L)"
                 ) {
@@ -423,7 +421,7 @@ public struct MainView: View {
 
                 dockGlassButton(
                     title: "指南",
-                    systemName: "book.pages",
+                    systemName: appState.showGuide ? "book.pages.fill" : "book.pages",
                     isActive: appState.showGuide,
                     help: "查看新手引导与 Clash / TUN / L2TP 使用说明"
                 ) {
@@ -432,7 +430,7 @@ public struct MainView: View {
 
                 dockGlassButton(
                     title: "设置",
-                    systemName: "gearshape",
+                    systemName: appState.showSettings ? "gearshape.fill" : "gearshape",
                     isActive: appState.showSettings,
                     help: "打开账号、RVPN 与代理共存设置 (⌘,)"
                 ) {
@@ -652,15 +650,11 @@ public struct MainView: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: systemName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                 Text(title)
-                    .font(AppTypography.buttonLabel)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 3)
         }
-        .liquidGlassSelectableButton(isActive: isActive, tint: AppDesign.accentBlue)
-        .controlSize(.regular)
+        .buttonStyle(UniformDockButtonStyle(isActive: isActive, accent: AppDesign.accentBlue))
         .help(help)
     }
 
@@ -697,19 +691,19 @@ public struct MainView: View {
 
     private var heroCardTint: Color? {
         if appState.isBusy || (appState.isRvpnConnected && !appState.isRvpnReady) {
-            return .orange
+            return AppDesign.warningAmber
         }
         if isPrimaryActive {
-            return Color(red: 0.08, green: 0.65, blue: 0.45)
+            return AppDesign.successGreen
         }
         return nil
     }
 
     private var statusDotColor: Color {
         if appState.isBusy || (appState.isRvpnConnected && !appState.isRvpnReady) {
-            return .orange
+            return AppDesign.warningAmber
         }
-        return isPrimaryActive ? Color(red: 0.14, green: 0.78, blue: 0.48) : Color.secondary.opacity(0.6)
+        return isPrimaryActive ? AppDesign.successGreen : Color.secondary.opacity(0.55)
     }
 
     private var heroSubtitle: String {
@@ -812,53 +806,43 @@ private struct LogDrawerView: View {
                         model.autoScrollEnabled ? "滚动" : "暂停",
                         systemImage: model.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle"
                     )
-                    .font(AppTypography.captionMedium)
                 }
-                .liquidGlassSelectableButton(isActive: model.autoScrollEnabled, tint: AppDesign.accentBlue)
-                .controlSize(.small)
+                .buttonStyle(UniformCompactPillButtonStyle(isActive: model.autoScrollEnabled, accent: AppDesign.accentBlue))
                 .help(model.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
 
                 Button {
                     logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
                 } label: {
                     Label("清空", systemImage: "trash")
-                        .font(AppTypography.captionMedium)
                 }
-                .liquidGlassButton()
-                .controlSize(.small)
+                .buttonStyle(UniformCompactPillButtonStyle())
 
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(logManager.fullLogText, forType: .string)
                 } label: {
                     Label("复制", systemImage: "doc.on.doc")
-                        .font(AppTypography.captionMedium)
                 }
-                .liquidGlassButton()
-                .controlSize(.small)
+                .buttonStyle(UniformCompactPillButtonStyle())
 
                 Button {
                     onExport()
                 } label: {
                     Label("导出", systemImage: "square.and.arrow.up")
-                        .font(AppTypography.captionMedium)
                 }
-                .liquidGlassButton()
-                .controlSize(.small)
+                .buttonStyle(UniformCompactPillButtonStyle())
 
                 Button {
                     onClose()
                 } label: {
-                    Label("收起", systemImage: "xmark")
-                        .font(AppTypography.captionMedium)
+                    Label("收起", systemImage: "sidebar.right")
                 }
-                .liquidGlassButton()
-                .controlSize(.small)
+                .buttonStyle(UniformCompactPillButtonStyle())
                 .help("收起运行日志面板 (⌘L)")
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.top, 28)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
 
             HStack(spacing: 4) {
                 HStack(spacing: 3) {
@@ -870,8 +854,8 @@ private struct LogDrawerView: View {
                             }
                         } label: {
                             Text(filter.rawValue)
-                                .font(.system(size: 11, weight: active ? .semibold : .medium))
-                                .padding(.horizontal, 10)
+                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                .padding(.horizontal, 11)
                                 .padding(.vertical, 4)
                                 .foregroundStyle(active ? .white : .secondary)
                                 .background {
@@ -891,28 +875,29 @@ private struct LogDrawerView: View {
 
                 Spacer()
                 Text("\(displayed.count) 条")
-                    .font(AppTypography.monoSmall)
+                    .font(AppTypography.monoLog)
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.bottom, 10)
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
+                    LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(displayed) { entry in
                             Text(entry.text)
-                                .font(AppTypography.monoSmall)
+                                .font(AppTypography.monoLog)
+                                .lineSpacing(2)
                                 .foregroundStyle(logLineColor(entry.text))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .id(entry.id)
                         }
                     }
-                    .padding(12)
+                    .padding(14)
                 }
-                .liquidGlassCard(cornerRadius: 16)
-                .padding(.horizontal, 14)
+                .adaptiveSurfaceCard(cornerRadius: 14)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 14)
                 .onChange(of: logManager.lastEntryID) { lastID in
                     guard model.autoScrollEnabled, lastID > 0 else { return }
@@ -935,19 +920,19 @@ private struct LogDrawerView: View {
 
     private func logLineColor(_ text: String) -> Color {
         if text.contains("失败") || text.contains("错误") || text.contains("[E]") {
-            return .red
+            return AppDesign.dangerRed
         }
         if text.contains("警告") || text.contains("回退") || text.contains("断开") {
-            return .orange
+            return AppDesign.warningAmber
         }
         if text.contains("-> VPN") {
-            return Color(red: 0.10, green: 0.56, blue: 0.90)
+            return AppDesign.accentBlue
         }
         if text.contains("-> PROXY") {
-            return Color.purple
+            return AppDesign.proxyViolet
         }
         if text.contains("成功") || text.contains("KeepAlive") || text.contains("已恢复") {
-            return Color(red: 0.12, green: 0.68, blue: 0.44)
+            return AppDesign.successGreen
         }
         return .primary
     }

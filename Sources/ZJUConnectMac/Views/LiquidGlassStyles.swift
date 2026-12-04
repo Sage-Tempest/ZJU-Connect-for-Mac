@@ -1,14 +1,19 @@
 import SwiftUI
+import AppKit
 
-// MARK: - Unified Design Tokens (Colors, Typography, Motion)
+// MARK: - Unified macOS Design Tokens (Aligned with Apple macOS Tahoe HIG)
 
 public enum AppDesign {
-    public static let accentBlue = Color(red: 0.04, green: 0.45, blue: 0.85)
-    public static let brandDeepBlue = Color(red: 0.01, green: 0.24, blue: 0.56)
-    public static let brandBrightBlue = Color(red: 0.06, green: 0.50, blue: 0.86)
-    public static let successGreen = Color(red: 0.10, green: 0.68, blue: 0.46)
-    public static let warningAmber = Color.orange
-    public static let dangerRed = Color.red
+    /// Refined ZJU Sapphire primary brand accent
+    public static let accentBlue = Color(red: 0.05, green: 0.43, blue: 0.86)
+    public static let brandDeepBlue = Color(red: 0.02, green: 0.25, blue: 0.58)
+    public static let brandBrightBlue = Color(red: 0.08, green: 0.51, blue: 0.88)
+
+    /// Balanced semantic palette (comfortable contrast in both Light & Dark Mode)
+    public static let successGreen = Color(red: 0.09, green: 0.65, blue: 0.46)
+    public static let warningAmber = Color(red: 0.88, green: 0.53, blue: 0.08)
+    public static let dangerRed = Color(red: 0.84, green: 0.24, blue: 0.24)
+    public static let proxyViolet = Color(red: 0.46, green: 0.34, blue: 0.84)
 
     public static var brandGradient: LinearGradient {
         LinearGradient(
@@ -20,25 +25,26 @@ public enum AppDesign {
 }
 
 public enum AppTypography {
-    public static let appTitle: Font = .system(size: 16, weight: .semibold, design: .rounded)
-    public static let sheetTitle: Font = .system(size: 16, weight: .semibold, design: .rounded)
-    public static let statusTitle: Font = .system(size: 15, weight: .semibold)
-    public static let sectionTitle: Font = .system(size: 13, weight: .semibold)
+    /// macOS HIG SF Pro scale: clear visual hierarchy without cramped micro-text
+    public static let appTitle: Font = .system(size: 16.5, weight: .semibold, design: .rounded)
+    public static let sheetTitle: Font = .system(size: 17, weight: .semibold, design: .rounded)
+    public static let statusTitle: Font = .system(size: 15.5, weight: .semibold)
+    public static let sectionTitle: Font = .system(size: 13.5, weight: .semibold)
     public static let controlLabel: Font = .system(size: 13, weight: .medium)
     public static let buttonLabel: Font = .system(size: 12.5, weight: .medium)
     public static let primaryButton: Font = .system(size: 14, weight: .semibold)
-    public static let body: Font = .system(size: 12.5, weight: .regular)
-    public static let caption: Font = .system(size: 11.5, weight: .regular)
-    public static let captionMedium: Font = .system(size: 11.5, weight: .medium)
-    public static let badge: Font = .system(size: 10.5, weight: .medium)
-    public static let mono: Font = .system(size: 11.5, weight: .regular, design: .monospaced)
-    public static let monoSmall: Font = .system(size: 11, weight: .regular, design: .monospaced)
+    public static let body: Font = .system(size: 13, weight: .regular)
+    public static let caption: Font = .system(size: 12, weight: .regular)
+    public static let captionMedium: Font = .system(size: 12, weight: .medium)
+    public static let badge: Font = .system(size: 11, weight: .medium)
+    public static let mono: Font = .system(size: 12, weight: .regular, design: .monospaced)
+    public static let monoLog: Font = .system(size: 11.5, weight: .regular, design: .monospaced)
 }
 
 public enum AppMotion {
     public static let tabSwitch: Animation = .spring(response: 0.28, dampingFraction: 0.86)
     public static let contentFade: Animation = .easeInOut(duration: 0.22)
-    public static let quickFeedback: Animation = .easeInOut(duration: 0.18)
+    public static let quickFeedback: Animation = .easeInOut(duration: 0.16)
 
     public static func directionalSlide(forward: Bool) -> AnyTransition {
         let insertionOffset: CGFloat = forward ? 18 : -18
@@ -79,10 +85,10 @@ public struct AppIconBadge: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(tintGradient)
                 .frame(width: size, height: size)
-                .shadow(color: AppDesign.accentBlue.opacity(0.22), radius: 5, x: 0, y: 2)
+                .shadow(color: AppDesign.accentBlue.opacity(0.20), radius: 5, x: 0, y: 2)
 
             Image(systemName: systemName)
-                .font(.system(size: size * 0.46, weight: .semibold))
+                .font(.system(size: size * 0.45, weight: .semibold))
                 .foregroundStyle(.white)
         }
     }
@@ -100,8 +106,8 @@ public struct UnifiedSheetHeader: View {
     }
 
     public var body: some View {
-        HStack(spacing: 11) {
-            AppIconBadge(systemName: icon, size: 36, cornerRadius: 10)
+        HStack(spacing: 12) {
+            AppIconBadge(systemName: icon, size: 38, cornerRadius: 10)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(AppTypography.sheetTitle)
@@ -116,7 +122,60 @@ public struct UnifiedSheetHeader: View {
     }
 }
 
-// MARK: - Apple Liquid Glass (macOS 26+) with macOS 13-15 Translucent Material Fallback
+// MARK: - Content Surface Card (Apple HIG: Clean Content Layer — Avoids "Glass on Glass")
+
+public struct AdaptiveSurfaceCardModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let cornerRadius: CGFloat
+    let tintColor: Color?
+
+    public init(cornerRadius: CGFloat = 16, tintColor: Color? = nil) {
+        self.cornerRadius = cornerRadius
+        self.tintColor = tintColor
+    }
+
+    public func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let baseFill = colorScheme == .dark
+            ? Color.white.opacity(0.065)
+            : Color(nsColor: .controlBackgroundColor).opacity(0.86)
+        let borderTop = colorScheme == .dark
+            ? Color.white.opacity(0.16)
+            : Color.white.opacity(0.85)
+        let borderBottom = colorScheme == .dark
+            ? Color.white.opacity(0.06)
+            : Color.black.opacity(0.09)
+
+        content
+            .background {
+                shape
+                    .fill(baseFill)
+                    .overlay {
+                        if let tintColor {
+                            shape.fill(tintColor.opacity(colorScheme == .dark ? 0.14 : 0.08))
+                        }
+                    }
+                    .overlay {
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: [borderTop, borderBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                    }
+            }
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.05),
+                radius: colorScheme == .dark ? 10 : 8,
+                x: 0,
+                y: 3
+            )
+    }
+}
+
+// MARK: - Apple Liquid Glass Surfaces (Navigation & Control Layer)
 
 public struct LiquidGlassCardModifier: ViewModifier {
     let cornerRadius: CGFloat
@@ -132,37 +191,14 @@ public struct LiquidGlassCardModifier: ViewModifier {
         if #available(macOS 26.0, *) {
             if let tintColor {
                 content
-                    .glassEffect(.regular.tint(tintColor.opacity(0.28)), in: shape)
+                    .glassEffect(.regular.tint(tintColor.opacity(0.22)), in: shape)
             } else {
                 content
                     .glassEffect(.regular, in: shape)
             }
         } else {
             content
-                .background {
-                    shape
-                        .fill(.ultraThinMaterial)
-                        .overlay {
-                            if let tintColor {
-                                shape.fill(tintColor.opacity(0.12))
-                            }
-                        }
-                        .overlay {
-                            shape.strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.45),
-                                        Color.white.opacity(0.12),
-                                        Color.black.opacity(0.08)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1
-                            )
-                        }
-                }
-                .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 6)
+                .modifier(AdaptiveSurfaceCardModifier(cornerRadius: cornerRadius, tintColor: tintColor))
         }
     }
 }
@@ -207,7 +243,132 @@ public struct LiquidGlassCapsuleModifier: ViewModifier {
     }
 }
 
+// MARK: - Uniform Fixed-Geometry Dock & Toolbar Button Styles (Zero Size Jump Between States)
+
+/// Guarantees identical height, padding, and hit-target across active & inactive states.
+/// Uses Apple Liquid Glass for the resting capsule and crisp ZJU Sapphire highlight when active.
+public struct UniformDockButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    let isActive: Bool
+    let accent: Color
+
+    public init(isActive: Bool, accent: Color = AppDesign.accentBlue) {
+        self.isActive = isActive
+        self.accent = accent
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(AppTypography.buttonLabel)
+            .foregroundStyle(isActive ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background {
+                if isActive {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [accent, accent.opacity(0.88)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                        }
+                        .shadow(color: accent.opacity(0.28), radius: 5, x: 0, y: 2)
+                } else {
+                    dockRestingBackground
+                }
+            }
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(AppMotion.quickFeedback, value: configuration.isPressed)
+            .animation(AppMotion.quickFeedback, value: isActive)
+    }
+
+    @ViewBuilder
+    private var dockRestingBackground: some View {
+        if #available(macOS 26.0, *) {
+            Color.clear
+                .glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            Capsule()
+                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10),
+                            lineWidth: 0.85
+                        )
+                }
+        }
+    }
+}
+
+/// Compact uniform pill button for toolbars (e.g. Log drawer header): identical height regardless of active state.
+public struct UniformCompactPillButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    let isActive: Bool
+    let accent: Color
+
+    public init(isActive: Bool = false, accent: Color = AppDesign.accentBlue) {
+        self.isActive = isActive
+        self.accent = accent
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(AppTypography.captionMedium)
+            .foregroundStyle(isActive ? Color.white : Color.primary)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background {
+                if isActive {
+                    Capsule()
+                        .fill(accent)
+                        .overlay {
+                            Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.7)
+                        }
+                } else {
+                    compactRestingBackground
+                }
+            }
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(AppMotion.quickFeedback, value: configuration.isPressed)
+            .animation(AppMotion.quickFeedback, value: isActive)
+    }
+
+    @ViewBuilder
+    private var compactRestingBackground: some View {
+        if #available(macOS 26.0, *) {
+            Color.clear
+                .glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            Capsule()
+                .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
+                            lineWidth: 0.8
+                        )
+                }
+        }
+    }
+}
+
 public extension View {
+    /// Clean adaptive content card (preferred for forms, info cards, logs, guide cards, diagnosis tables).
+    func adaptiveSurfaceCard(cornerRadius: CGFloat = 16, tint: Color? = nil) -> some View {
+        modifier(AdaptiveSurfaceCardModifier(cornerRadius: cornerRadius, tintColor: tint))
+    }
+
+    /// Liquid Glass surface for floating hero/navigation elements.
     func liquidGlassCard(cornerRadius: CGFloat = 18, tint: Color? = nil) -> some View {
         modifier(LiquidGlassCardModifier(cornerRadius: cornerRadius, tintColor: tint))
     }
@@ -237,22 +398,13 @@ public extension View {
             self.buttonStyle(.bordered)
         }
     }
-
-    /// Unified toggleable glass pill button: native prominent glass (high-contrast white text) when active,
-    /// native regular glass when inactive — guarantees reliable macOS hit-testing and crisp readability.
-    @ViewBuilder
-    func liquidGlassSelectableButton(isActive: Bool, tint: Color = AppDesign.accentBlue) -> some View {
-        if isActive {
-            self.liquidGlassProminentButton(tint: tint)
-        } else {
-            self.liquidGlassButton()
-        }
-    }
 }
 
-// MARK: - Ambient Atmospheric Canvas (refracts beautifully through Liquid Glass)
+// MARK: - Subtle Ambient Atmospheric Canvas
 
 public struct AmbientGlassBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     public enum Tone {
         case idle
         case connecting
@@ -267,23 +419,24 @@ public struct AmbientGlassBackdrop: View {
     }
 
     public var body: some View {
+        let primaryAlpha: Double = colorScheme == .dark ? 0.17 : 0.13
+        let secondaryAlpha: Double = colorScheme == .dark ? 0.13 : 0.09
+
         ZStack {
             Color(nsColor: .windowBackgroundColor)
 
-            // Subtle top-left ZJU sapphire aura
             RadialGradient(
-                colors: [primaryGlow.opacity(0.24), primaryGlow.opacity(0.0)],
+                colors: [primaryGlow.opacity(primaryAlpha), primaryGlow.opacity(0.0)],
                 center: .topLeading,
                 startRadius: 10,
-                endRadius: 340
+                endRadius: 360
             )
 
-            // Subtle bottom-right accent aura
             RadialGradient(
-                colors: [secondaryGlow.opacity(0.18), secondaryGlow.opacity(0.0)],
+                colors: [secondaryGlow.opacity(secondaryAlpha), secondaryGlow.opacity(0.0)],
                 center: .bottomTrailing,
                 startRadius: 10,
-                endRadius: 320
+                endRadius: 340
             )
         }
         .ignoresSafeArea()
@@ -293,26 +446,26 @@ public struct AmbientGlassBackdrop: View {
     private var primaryGlow: Color {
         switch tone {
         case .idle:
-            return Color(red: 0.05, green: 0.38, blue: 0.78)
+            return AppDesign.accentBlue
         case .connecting:
-            return Color.orange
+            return AppDesign.warningAmber
         case .connected:
-            return Color(red: 0.06, green: 0.68, blue: 0.48)
+            return AppDesign.successGreen
         case .warning:
-            return Color.orange
+            return AppDesign.warningAmber
         }
     }
 
     private var secondaryGlow: Color {
         switch tone {
         case .idle:
-            return Color(red: 0.25, green: 0.45, blue: 0.88)
+            return AppDesign.proxyViolet
         case .connecting:
-            return Color(red: 0.08, green: 0.52, blue: 0.88)
+            return AppDesign.accentBlue
         case .connected:
-            return Color(red: 0.04, green: 0.48, blue: 0.84)
+            return AppDesign.accentBlue
         case .warning:
-            return Color(red: 0.85, green: 0.45, blue: 0.15)
+            return AppDesign.dangerRed
         }
     }
 }

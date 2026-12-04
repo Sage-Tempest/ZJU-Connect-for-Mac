@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import Darwin
 import ZJUConnectCore
 
@@ -15,8 +16,7 @@ struct ZJUConnectMacApp: App {
                 }
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
-        .defaultSize(width: 416, height: 568)
+        .defaultSize(width: 424, height: 592)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 ZJU Connect for Mac") {
@@ -106,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let appState = AppState()
     private var statusItem: NSStatusItem?
     private weak var mainWindow: NSWindow?
+    private var logDrawerCancellable: AnyCancellable?
+    private var lastExpandedWidth: CGFloat = 900
+    private let collapsedWidth: CGFloat = 424
+    private let defaultHeight: CGFloat = 592
     private var shouldStartMinimized = false
     private var isQuitting = false
 
@@ -135,6 +139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appState.onStatusChanged = { [weak self] in
             self?.refreshStatusMenu()
         }
+        logDrawerCancellable = appState.$showLogDrawer
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] expanded in
+                self?.updateMainWindowSize(expanded: expanded, animated: true)
+            }
         appState.startIfNeeded()
 
         DistributedNotificationCenter.default().addObserver(
@@ -178,9 +189,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titlebarAppearsTransparent = true
             window.styleMask.insert(.fullSizeContentView)
             window.isMovableByWindowBackground = true
+            updateMainWindowSize(expanded: appState.showLogDrawer, animated: false)
             if shouldStartMinimized {
                 window.orderOut(nil)
             }
+        }
+    }
+
+    func updateMainWindowSize(expanded: Bool, animated: Bool) {
+        guard let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) else {
+            return
+        }
+        let currentFrame = window.frame
+
+        if expanded {
+            let targetWidth = max(840, lastExpandedWidth)
+            let targetHeight = max(defaultHeight, currentFrame.height)
+            window.minSize = NSSize(width: 840, height: 568)
+            window.maxSize = NSSize(width: 1440, height: 960)
+
+            var newOriginX = currentFrame.origin.x
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                let overflowRight = (newOriginX + targetWidth) - (visible.maxX - 12)
+                if overflowRight > 0 {
+                    newOriginX = max(visible.minX + 12, newOriginX - overflowRight)
+                }
+            }
+            let newOriginY = currentFrame.maxY - targetHeight
+            let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: targetWidth, height: targetHeight)
+            window.setFrame(targetFrame, display: true, animate: animated)
+        } else {
+            if currentFrame.width >= 820 {
+                lastExpandedWidth = currentFrame.width
+            }
+            let targetWidth = collapsedWidth
+            let targetHeight = min(max(defaultHeight, currentFrame.height), 760)
+            window.minSize = NSSize(width: collapsedWidth, height: 568)
+            window.maxSize = NSSize(width: collapsedWidth, height: 760)
+
+            let newOriginY = currentFrame.maxY - targetHeight
+            let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: targetWidth, height: targetHeight)
+            window.setFrame(targetFrame, display: true, animate: animated)
         }
     }
 
