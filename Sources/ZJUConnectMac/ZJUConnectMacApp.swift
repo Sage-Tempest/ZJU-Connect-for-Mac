@@ -13,7 +13,9 @@ struct ZJUConnectMacApp: App {
                     appDelegate.configureMainWindowIfNeeded()
                 }
         }
-        .defaultSize(width: 820, height: 470)
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultSize(width: 416, height: 560)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 ZJU Connect for Mac") {
@@ -29,6 +31,19 @@ struct ZJUConnectMacApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(after: .newItem) {
+                Button("切换运行日志面板") {
+                    appDelegate.showMainWindow()
+                    appDelegate.appState.showLogDrawer.toggle()
+                }
+                .keyboardShortcut("l", modifiers: .command)
+
+                Button("复制终端代理命令") {
+                    appDelegate.appState.copyTerminalProxyCommand()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+
+                Divider()
+
                 Button("导出日志...") {
                     appDelegate.showMainWindow()
                     appDelegate.appState.exportLogs()
@@ -137,6 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             mainWindow = window
             window.delegate = self
             window.title = "ZJU Connect for Mac v\(AppState.appVersion)"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.styleMask.insert(.fullSizeContentView)
+            window.isMovableByWindowBackground = true
             if shouldStartMinimized {
                 window.orderOut(nil)
             }
@@ -218,6 +237,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menu.addItem(proxyItem)
         }
 
+        if appState.mode == .rvpn {
+            let copyCmdItem = NSMenuItem(title: "复制终端代理命令", action: #selector(menuCopyTerminalProxy), keyEquivalent: "")
+            copyCmdItem.target = self
+            menu.addItem(copyCmdItem)
+        }
+
         menu.addItem(.separator())
 
         let showItem = NSMenuItem(title: "显示主窗口", action: #selector(menuShowWindow), keyEquivalent: "")
@@ -261,6 +286,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func menuToggleProxy() {
         Task { await appState.toggleSystemProxy() }
+    }
+
+    @objc private func menuCopyTerminalProxy() {
+        appState.copyTerminalProxyCommand()
     }
 
     @objc private func menuQuit() {

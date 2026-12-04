@@ -107,7 +107,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var udpPortForwarding: String = ""
     public var rvpnAutoReconnect: Bool = false
     public var rvpnReconnectTime: Int = 1
-    public var autoSetProxy: Bool = false
+    public var autoSetProxy: Bool = true
     public var restorePreviousProxy: Bool = true
     public var enableDialDirectProxy: Bool = false
     public var dialDirectProxy: String = ""
@@ -149,7 +149,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         udpPortForwarding = try c.decodeIfPresent(String.self, forKey: .udpPortForwarding) ?? ""
         rvpnAutoReconnect = try c.decodeIfPresent(Bool.self, forKey: .rvpnAutoReconnect) ?? false
         rvpnReconnectTime = try c.decodeIfPresent(Int.self, forKey: .rvpnReconnectTime) ?? 1
-        autoSetProxy = try c.decodeIfPresent(Bool.self, forKey: .autoSetProxy) ?? false
+        autoSetProxy = try c.decodeIfPresent(Bool.self, forKey: .autoSetProxy) ?? true
         restorePreviousProxy = try c.decodeIfPresent(Bool.self, forKey: .restorePreviousProxy) ?? true
         enableDialDirectProxy = try c.decodeIfPresent(Bool.self, forKey: .enableDialDirectProxy) ?? false
         dialDirectProxy = try c.decodeIfPresent(String.self, forKey: .dialDirectProxy) ?? ""

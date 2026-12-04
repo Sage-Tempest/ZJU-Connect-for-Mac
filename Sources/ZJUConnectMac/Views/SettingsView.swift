@@ -1,12 +1,42 @@
 import SwiftUI
 import ZJUConnectCore
 
+private enum SettingsCategory: String, CaseIterable, Identifiable {
+    case common = "通用"
+    case rvpn = "RVPN"
+    case proxyCoexistence = "代理共存"
+    case webLogin = "网页认证"
+    case l2tp = "有线 L2TP"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .common: return "person.crop.circle.fill"
+        case .rvpn: return "lock.shield.fill"
+        case .proxyCoexistence: return "arrow.triangle.branch"
+        case .webLogin: return "globe"
+        case .l2tp: return "cable.connector"
+        }
+    }
+
+    var badgeColor: Color {
+        switch self {
+        case .common: return .blue
+        case .rvpn: return Color(red: 0.05, green: 0.52, blue: 0.85)
+        case .proxyCoexistence: return .purple
+        case .webLogin: return .teal
+        case .l2tp: return .orange
+        }
+    }
+}
+
 @MainActor
 private final class SettingsDraftModel: ObservableObject {
     @Published var draft: AppSettings
     @Published var draftPassword: String
     @Published var showPassword = false
-    @Published var selectedTab = 0
+    @Published var selectedCategory: SettingsCategory = .common
     @Published var showPortForwarding = false
     @Published var validationMessage: String?
     @Published var isApplied = false
@@ -39,50 +69,108 @@ public struct SettingsView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            TabView(selection: $model.selectedTab) {
-                commonTab
-                    .tabItem { Label("通用", systemImage: "person.crop.circle") }
-                    .tag(0)
+            HStack(spacing: 0) {
+                // macOS System Settings style Sidebar
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("设置")
+                        .font(.title3.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.top, 16)
+                        .padding(.bottom, 8)
 
-                rvpnTab
-                    .tabItem { Label("RVPN", systemImage: "lock.shield") }
-                    .tag(1)
+                    ForEach(SettingsCategory.allCases) { category in
+                        let selected = model.selectedCategory == category
+                        Button {
+                            model.selectedCategory = category
+                        } label: {
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(category.badgeColor.gradient)
+                                        .frame(width: 24, height: 24)
+                                    Image(systemName: category.icon)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                }
+                                Text(category.rawValue)
+                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? .primary : .secondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color.accentColor.opacity(0.16))
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
 
-                webLoginTab
-                    .tabItem { Label("网页认证登录", systemImage: "globe") }
-                    .tag(2)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .frame(width: 172)
+                .background(.ultraThinMaterial)
 
-                l2tpTab
-                    .tabItem { Label("有线网 L2TP", systemImage: "cable.connector") }
-                    .tag(3)
+                Divider().opacity(0.45)
+
+                // Detail Content
+                VStack(spacing: 0) {
+                    Group {
+                        switch model.selectedCategory {
+                        case .common:
+                            commonTab
+                        case .rvpn:
+                            rvpnTab
+                        case .proxyCoexistence:
+                            proxyCoexistenceTab
+                        case .webLogin:
+                            webLoginTab
+                        case .l2tp:
+                            l2tpTab
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            .padding(16)
 
-            Divider()
+            Divider().opacity(0.45)
 
-            HStack {
+            // Bottom Action Bar
+            HStack(spacing: 10) {
                 if let validationMessage = model.validationMessage {
-                    Text(validationMessage)
+                    Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.red)
                         .lineLimit(2)
+                } else if model.isApplied {
+                    Label("设置已保存", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.green)
                 }
+
                 Spacer()
+
                 Button(model.isApplied ? "关闭" : "取消") {
                     dismiss()
                 }
+                .liquidGlassButton()
                 .keyboardShortcut(.cancelAction)
 
                 Button("应用") {
                     applySettings()
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
                 .keyboardShortcut(.defaultAction)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 18)
             .padding(.vertical, 12)
+            .background(.ultraThinMaterial)
         }
-        .frame(width: 580, height: 500)
+        .frame(width: 680, height: 480)
         .sheet(isPresented: $model.showPortForwarding) {
             PortForwardingSheet(
                 tcpPortForwarding: $model.draft.tcpPortForwarding,
@@ -91,11 +179,11 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Tabs
+    // MARK: - Detail Forms
 
     private var commonTab: some View {
         Form {
-            Section("账号（密码安全保存于 macOS 钥匙串）") {
+            Section("浙大网络账号（密码安全保存于 macOS 钥匙串）") {
                 TextField("网络账号", text: $model.draft.username)
                     .textFieldStyle(.roundedBorder)
 
@@ -131,7 +219,7 @@ public struct SettingsView: View {
     private var rvpnTab: some View {
         Form {
             Section("服务器与认证") {
-                Picker("RVPN 模式", selection: $model.draft.rvpnProtocol) {
+                Picker("RVPN 协议", selection: $model.draft.rvpnProtocol) {
                     ForEach(RVPNProtocol.allCases) { item in
                         Text(item.rawValue).tag(item)
                     }
@@ -171,7 +259,32 @@ public struct SettingsView: View {
                 }
             }
 
-            Section("与 Clash 等代理工具共存") {
+            Section("连接与高级选项") {
+                Toggle("连接就绪后自动接管系统代理", isOn: $model.draft.autoSetProxy)
+                Toggle("自动选择最佳线路", isOn: $model.draft.multiLine)
+                Toggle("断线自动重连", isOn: $model.draft.rvpnAutoReconnect)
+                Toggle("代理全部流量（仅调试用）", isOn: $model.draft.proxyAll)
+                Toggle("自动设置路由（TUN 模式）", isOn: $model.draft.autoAddRoute)
+                Toggle("DNS 劫持（TUN 模式）", isOn: $model.draft.hijackDns)
+                Toggle("调试模式", isOn: $model.draft.debugMode)
+
+                HStack {
+                    Text("TCP / UDP 端口转发")
+                    Spacer()
+                    Button("编辑规则...") {
+                        model.showPortForwarding = true
+                    }
+                    .liquidGlassButton()
+                    .controlSize(.small)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var proxyCoexistenceTab: some View {
+        Form {
+            Section("与 Clash 等代理工具智能共存") {
                 Toggle("非校网流量转发给上游 HTTP 代理", isOn: $model.draft.enableDialDirectProxy)
 
                 HStack(spacing: 8) {
@@ -191,36 +304,20 @@ public struct SettingsView: View {
                             model.validationMessage = "未检测到正在运行的其他系统 HTTP 代理，请手动填写（如 http://127.0.0.1:7897）"
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .liquidGlassButton()
                     .controlSize(.small)
                 }
 
-                Text("未命中校内网的流量自动转给上游 HTTP 代理（如 Clash 混合端口）。若上游代理未启动或中途关闭，将自动无缝切为直连并弹窗提醒；重新启动后自动切回。")
+                Text("未命中校内网与学术数据库的流量自动转发给上游代理（目前仅支持 HTTP 代理，如 Clash 混合端口）。\n若上游代理未启动或中途退出，客户端内置中继会自动无缝切为直连并弹窗提醒；重新启动后自动切回，全程无需重连 RVPN。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-
-                Toggle("断开或退出时自动恢复原系统代理", isOn: $model.draft.restorePreviousProxy)
             }
 
-            Section("连接与代理选项") {
-                HStack(spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle("自动选择线路", isOn: $model.draft.multiLine)
-                        Toggle("代理全部流量", isOn: $model.draft.proxyAll)
-                        Toggle("自动重连", isOn: $model.draft.rvpnAutoReconnect)
-                        Toggle("调试模式", isOn: $model.draft.debugMode)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle("自动设置系统代理", isOn: $model.draft.autoSetProxy)
-                        Toggle("自动设置路由 (TUN)", isOn: $model.draft.autoAddRoute)
-                        Toggle("DNS 劫持 (TUN)", isOn: $model.draft.hijackDns)
-                        Button("设置端口转发...") {
-                            model.showPortForwarding = true
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                }
+            Section("系统代理保护") {
+                Toggle("断开或退出时自动恢复原系统代理", isOn: $model.draft.restorePreviousProxy)
+                Text("连接 RVPN 接管系统代理时会自动备份原有代理配置；断开时若原代理仍在运行则自动还原，若已关闭则自动清空系统代理。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -272,13 +369,13 @@ public struct SettingsView: View {
         if model.draft.serverPort < 1 || model.draft.serverPort > 65535
             || model.draft.socks5Port < 1 || model.draft.socks5Port > 65535
             || model.draft.httpPort < 1 || model.draft.httpPort > 65535 {
-            model.selectedTab = 1
+            model.selectedCategory = .rvpn
             model.validationMessage = "端口号必须在 1 - 65535 之间"
             return
         }
 
         if model.draft.socks5Port == model.draft.httpPort {
-            model.selectedTab = 1
+            model.selectedCategory = .rvpn
             model.validationMessage = "SOCKS5 端口与 HTTP 端口不能相同"
             return
         }
@@ -286,7 +383,7 @@ public struct SettingsView: View {
         if model.draft.enableDialDirectProxy {
             let normalized = AppSettings.normalizeHTTPProxyURL(model.draft.dialDirectProxy)
             guard AppSettings.isValidHTTPProxyURL(normalized) else {
-                model.selectedTab = 1
+                model.selectedCategory = .proxyCoexistence
                 model.validationMessage = "上游代理格式无效，请填写 HTTP 代理地址（例如 http://127.0.0.1:7897）"
                 return
             }
@@ -294,7 +391,7 @@ public struct SettingsView: View {
                let host = url.host?.lowercased(),
                (host == "127.0.0.1" || host == "localhost"),
                url.port == model.draft.httpPort || url.port == model.draft.socks5Port {
-                model.selectedTab = 1
+                model.selectedCategory = .proxyCoexistence
                 model.validationMessage = "上游代理端口不能与 ZJU Connect 自身端口相同，避免代理死循环"
                 return
             }
@@ -302,26 +399,26 @@ public struct SettingsView: View {
         }
 
         if model.draft.rvpnReconnectTime < 1 || model.draft.rvpnReconnectTime > 86400 {
-            model.selectedTab = 1
+            model.selectedCategory = .rvpn
             model.validationMessage = "自动重连时间必须在 1 - 86400 秒之间"
             return
         }
 
         let checkIp = model.draft.l2tpCheckIp.trimmingCharacters(in: .whitespacesAndNewlines)
         if model.draft.l2tpAutoReconnect && checkIp.isEmpty {
-            model.selectedTab = 3
+            model.selectedCategory = .l2tp
             model.validationMessage = "检测使用的 IP 不能为空"
             return
         }
         if !AppSettings.isValidIPv4(checkIp) {
-            model.selectedTab = 3
+            model.selectedCategory = .l2tp
             model.validationMessage = "请填写有效的 IPv4 地址（例如 223.5.5.5）"
             return
         }
         model.draft.l2tpCheckIp = checkIp
 
         if model.draft.l2tpCheckTime < 1 || model.draft.l2tpCheckTime > 86400 {
-            model.selectedTab = 3
+            model.selectedCategory = .l2tp
             model.validationMessage = "检测时间间隔必须在 1 - 86400 秒之间"
             return
         }
@@ -377,7 +474,7 @@ public struct PortForwardingSheet: View {
                 .font(.system(size: 12, design: .monospaced))
                 .frame(minHeight: 160)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 8)
                         .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
                 )
 
@@ -386,6 +483,7 @@ public struct PortForwardingSheet: View {
                 Button("取消") {
                     dismiss()
                 }
+                .liquidGlassButton()
                 .keyboardShortcut(.cancelAction)
 
                 Button("确定") {
@@ -394,11 +492,11 @@ public struct PortForwardingSheet: View {
                     udpPortForwarding = parsed.udp
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
+        .padding(18)
         .frame(width: 520, height: 340)
     }
 }

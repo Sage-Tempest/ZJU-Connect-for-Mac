@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "1.2.1"
+    public static let appVersion = "2.0.0"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -45,6 +45,7 @@ public final class AppState: ObservableObject {
 
     @Published public var isRvpnConnected = false
     @Published public var isRvpnReady = false
+    @Published public var assignedRvpnIP: String?
     @Published public var isSystemProxySet = false
     @Published public var isUpdatingProxy = false
     @Published public var backedUpProxySummary: String?
@@ -52,6 +53,7 @@ public final class AppState: ObservableObject {
     @Published public var isWebLogged = false
     @Published public var isL2tpConnected = false
     @Published public var isBusy = false
+    @Published public var showLogDrawer = false
 
     @Published public var interfaces: [NetworkInterfaceItem] = []
     @Published public var selectedInterfaceID: String = "默认"
@@ -117,6 +119,20 @@ public final class AppState: ObservableObject {
                 self.logManager.append("检测到上次异常退出遗留的系统代理配置，已自动恢复（\(recovered)）")
             }
         }
+    }
+
+    public var isAccountConfigured: Bool {
+        !settings.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
+    public var terminalProxyExportCommand: String {
+        "export http_proxy=http://127.0.0.1:\(settings.httpPort) https_proxy=http://127.0.0.1:\(settings.httpPort) all_proxy=socks5://127.0.0.1:\(settings.socks5Port)"
+    }
+
+    public func copyTerminalProxyCommand() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(terminalProxyExportCommand, forType: .string)
+        logManager.append("已复制终端代理命令到剪贴板")
     }
 
     public var isAnyConnectionActive: Bool {
@@ -329,6 +345,7 @@ public final class AppState: ObservableObject {
         let sid = controller.sessionID
         self.activeRvpnSessionID = sid
         self.isRvpnReady = false
+        self.assignedRvpnIP = nil
         self.upstreamProxyRelay = activeRelay
         self.upstreamRelayState = initialRelayState
 
@@ -454,6 +471,13 @@ public final class AppState: ObservableObject {
         switch event {
         case .output(let text):
             logManager.append(text, showTimestamp: false)
+            if let range = text.range(of: "Received IP: ") {
+                let tail = text[range.upperBound...]
+                let ip = String(tail.prefix(while: { !$0.isWhitespace && !$0.isNewline }))
+                if AppSettings.isValidIPv4(ip) {
+                    assignedRvpnIP = ip
+                }
+            }
         case .ready:
             if !isRvpnReady {
                 isRvpnReady = true
@@ -537,6 +561,7 @@ public final class AppState: ObservableObject {
         let wasConnected = isRvpnConnected
         isRvpnConnected = false
         isRvpnReady = false
+        assignedRvpnIP = nil
         isBusy = false
         stopSystemProxyGuard()
         upstreamProxyRelay?.stop()

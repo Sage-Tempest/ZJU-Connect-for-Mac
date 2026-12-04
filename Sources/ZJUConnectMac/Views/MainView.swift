@@ -2,22 +2,71 @@ import SwiftUI
 import AppKit
 import ZJUConnectCore
 
+private enum LogFilter: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case vpn = "校网 VPN"
+    case proxy = "上游代理"
+    case alert = "告警/错误"
+
+    var id: String { rawValue }
+
+    func matches(_ text: String) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .vpn:
+            return text.contains("-> VPN") || text.contains("RVPN") || text.contains("Received IP") || text.contains("L2TP")
+        case .proxy:
+            return text.contains("-> PROXY") || text.contains("-> DIRECT") || text.contains("系统代理") || text.contains("上游代理")
+        case .alert:
+            return text.contains("失败") || text.contains("错误") || text.contains("警告") || text.contains("[E]") || text.contains("断开") || text.contains("回退")
+        }
+    }
+}
+
+@MainActor
+private final class MainUIModel: ObservableObject {
+    @Published var logFilter: LogFilter = .all
+    @Published var autoScrollEnabled = true
+    @Published var copiedProxyToast = false
+}
+
 public struct MainView: View {
     @ObservedObject var appState: AppState
+    @StateObject private var uiModel = MainUIModel()
 
     public init(appState: AppState) {
         self.appState = appState
     }
 
     public var body: some View {
-        HSplitView {
-            logPanel
-                .frame(minWidth: 380, idealWidth: 450, maxWidth: .infinity)
+        ZStack {
+            AmbientGlassBackdrop(tone: backdropTone)
 
-            controlPanel
-                .frame(minWidth: 310, idealWidth: 350, maxWidth: 420)
+            HStack(spacing: 0) {
+                controlSurface
+                    .frame(width: 416)
+                    .frame(maxHeight: .infinity)
+
+                if appState.showLogDrawer {
+                    Divider()
+                        .opacity(0.35)
+                        .padding(.vertical, 14)
+
+                    logDrawer
+                        .frame(minWidth: 420, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
         }
-        .frame(minWidth: 740, minHeight: 440)
+        .frame(
+            minWidth: appState.showLogDrawer ? 840 : 416,
+            idealWidth: appState.showLogDrawer ? 880 : 416,
+            maxWidth: appState.showLogDrawer ? .infinity : 416,
+            minHeight: 540,
+            idealHeight: 560
+        )
+        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: appState.showLogDrawer)
         .sheet(isPresented: $appState.showSettings) {
             SettingsView(appState: appState)
         }
@@ -113,135 +162,191 @@ public struct MainView: View {
         }
     }
 
-    // MARK: - Left Log Panel
+    // MARK: - Compact Liquid Glass Control Surface
 
-    private var logPanel: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label("运行日志", systemImage: "terminal")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(appState.logManager.fullLogText, forType: .string)
-                } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                }
-                .buttonStyle(.borderless)
-                .help("复制全部日志")
-
-                Button {
-                    appState.exportLogs()
-                } label: {
-                    Label("导出日志", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("导出日志到文件")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(nsColor: .windowBackgroundColor))
-
-            Divider()
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(appState.logManager.entries) { entry in
-                            Text(entry.text)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(entry.id)
-                        }
-                    }
-                    .padding(10)
-                }
-                .background(Color(nsColor: .textBackgroundColor))
-                .onChange(of: appState.logManager.lastEntryID) { lastID in
-                    if lastID > 0 {
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            proxy.scrollTo(lastID, anchor: .bottom)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Right Control Panel
-
-    private var controlPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Header
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(red: 0.0, green: 0.25, blue: 0.55), Color(red: 0.04, green: 0.45, blue: 0.80)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
+    private var controlSurface: some View {
+        VStack(spacing: 14) {
+            // Top Brand & Glass Toolbar (spaced cleanly below transparent macOS traffic lights)
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.01, green: 0.24, blue: 0.56), Color(red: 0.06, green: 0.50, blue: 0.86)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
                             )
-                            .frame(width: 40, height: 40)
-                        Image(systemName: "network.badge.shield.half.filled")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(.white)
+                        )
+                        .frame(width: 36, height: 36)
+                        .shadow(color: Color.blue.opacity(0.25), radius: 6, x: 0, y: 3)
+
+                    Image(systemName: "network.badge.shield.half.filled")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text("ZJU Connect")
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        Text("v\(AppState.appVersion)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .liquidGlassCapsule()
+                    }
+                    Text("Apple Silicon 原生客户端")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    toolbarGlassIconButton(
+                        systemName: "terminal",
+                        help: appState.showLogDrawer ? "收起运行日志" : "展开运行日志",
+                        isActive: appState.showLogDrawer
+                    ) {
+                        appState.showLogDrawer.toggle()
                     }
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("ZJU Connect for Mac")
-                            .font(.title3.weight(.semibold))
-                        Text(appState.systemInfoLine)
-                            .font(.caption)
+                    toolbarGlassIconButton(
+                        systemName: "stethoscope",
+                        help: "网络诊断",
+                        isActive: false
+                    ) {
+                        Task { await appState.runNetworkDiagnosis() }
+                    }
+
+                    toolbarGlassIconButton(
+                        systemName: "gearshape",
+                        help: "设置 (⌘,)",
+                        isActive: false
+                    ) {
+                        appState.showSettings = true
+                    }
+                }
+            }
+            .padding(.top, 28)
+
+            // First-run Account Setup Banner
+            if !appState.isAccountConfigured {
+                Button {
+                    appState.showSettings = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.circle.badge.exclamationmark")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("尚未配置浙大网络账号")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("点此前往「设置 → 通用」填写网络账号与密码")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .liquidGlassCard(cornerRadius: 14, tint: .orange)
                 }
+                .buttonStyle(.plain)
+            }
 
-                // Live status badge
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(statusDotColor)
-                        .frame(width: 8, height: 8)
-                    Text(appState.statusSummary)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
+            // Hero Connection Status + Primary CTA Card
+            VStack(spacing: 14) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(statusDotColor.opacity(0.22))
+                            .frame(width: 44, height: 44)
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 14, height: 14)
+                            .shadow(color: statusDotColor.opacity(0.6), radius: 6)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(appState.statusSummary)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(heroSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
                     Spacer()
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            }
 
-            Divider()
-
-            // Mode Picker
-            VStack(alignment: .leading, spacing: 8) {
-                Text("工作模式")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                Picker("工作模式", selection: Binding(
-                    get: { appState.mode },
-                    set: { newMode in
-                        guard newMode != appState.mode else { return }
-                        Task { await appState.switchMode(to: newMode) }
+                Button {
+                    Task { await appState.performPrimaryAction() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if appState.isBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: primaryButtonIcon)
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        Text(primaryButtonTitle)
+                            .font(.system(size: 14, weight: .semibold))
                     }
-                )) {
-                    ForEach(WorkMode.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(appState.modeSelectionDisabled)
+                .liquidGlassProminentButton(tint: primaryButtonTint)
+                .disabled(appState.isBusy)
             }
+            .padding(16)
+            .liquidGlassCard(cornerRadius: 20, tint: heroCardTint)
 
-            // Mode-specific Controls
-            Group {
+            // Floating Mode Switcher
+            HStack(spacing: 4) {
+                ForEach(WorkMode.allCases) { item in
+                    let isSelected = appState.mode == item
+                    Button {
+                        guard item != appState.mode else { return }
+                        Task { await appState.switchMode(to: item) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: modeIcon(item))
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(item.rawValue)
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.accentColor.opacity(0.20))
+                                    .overlay(
+                                        Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                                    )
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(appState.modeSelectionDisabled)
+                }
+            }
+            .padding(4)
+            .liquidGlassCapsule()
+            .opacity(appState.modeSelectionDisabled ? 0.65 : 1.0)
+
+            // Mode-Specific Glass Detail Card
+            VStack(alignment: .leading, spacing: 12) {
                 switch appState.mode {
                 case .rvpn:
                     rvpnSection
@@ -251,122 +356,141 @@ public struct MainView: View {
                     l2tpSection
                 }
             }
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .liquidGlassCard(cornerRadius: 18)
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            Divider()
-
-            // Action Buttons
-            VStack(spacing: 8) {
-                HStack(spacing: 10) {
-                    Button {
-                        Task { await appState.performPrimaryAction() }
-                    } label: {
-                        HStack {
-                            if appState.isBusy {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else {
-                                Image(systemName: primaryButtonIcon)
-                            }
-                            Text(primaryButtonTitle)
-                                .fontWeight(.semibold)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(isPrimaryActive ? .red : .accentColor)
-                    .disabled(appState.isBusy)
-
-                    if appState.mode == .rvpn && appState.isRvpnConnected && !appState.settings.tunMode {
-                        Button {
-                            Task { await appState.toggleSystemProxy() }
-                        } label: {
-                            Text(
-                                appState.isSystemProxySet
-                                    ? (appState.backedUpProxySummary != nil ? "恢复原代理" : "清除系统代理")
-                                    : "设置系统代理"
-                            )
-                            .padding(.vertical, 4)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(appState.isBusy || appState.isUpdatingProxy)
-                    }
+            // Subtle Footer Bar
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: appState.lastDetectResult.isZjuNet ? "building.columns.fill" : "globe")
+                        .font(.caption2)
+                        .foregroundStyle(appState.lastDetectResult.isZjuNet ? .green : .secondary)
+                    Text(networkEnvironmentBadge)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
 
-                // Utility footer
-                HStack(spacing: 8) {
-                    Button {
-                        appState.showSettings = true
-                    } label: {
-                        Label("设置", systemImage: "gearshape")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                Spacer()
 
+                if appState.mode == .rvpn {
                     Button {
-                        Task { await appState.runNetworkDiagnosis() }
+                        appState.copyTerminalProxyCommand()
+                        uiModel.copiedProxyToast = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            uiModel.copiedProxyToast = false
+                        }
                     } label: {
-                        Label("网络诊断", systemImage: "stethoscope")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            uiModel.copiedProxyToast ? "已复制终端命令" : "复制终端代理",
+                            systemImage: uiModel.copiedProxyToast ? "checkmark" : "apple.terminal"
+                        )
+                        .font(.caption2.weight(.medium))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(uiModel.copiedProxyToast ? .green : .secondary)
+                    .help("复制 export http_proxy / https_proxy / all_proxy 命令到剪贴板")
                 }
             }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 2)
         }
-        .padding(16)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(.horizontal, 18)
+        .padding(.bottom, 14)
     }
 
     // MARK: - Mode Subsections
 
     private var rvpnSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: Binding(
-                get: { appState.settings.tunMode },
-                set: { newVal in
-                    var updated = appState.settings
-                    updated.tunMode = newVal
-                    appState.settings = updated
-                    appState.persistQuickState()
-                }
-            )) {
+        VStack(alignment: .leading, spacing: 11) {
+            // Direct inline System Proxy toggle (works both before and after connecting!)
+            HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("TUN 模式")
-                        .font(.body)
-                    Text("启用虚拟网卡全局代理（连接时将请求管理员权限）")
-                        .font(.caption)
+                    Text("接管系统代理")
+                        .font(.subheadline.weight(.medium))
+                    Text(systemProxySubtitle)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: {
+                        if appState.isRvpnConnected {
+                            return appState.isSystemProxySet
+                        }
+                        return appState.settings.autoSetProxy
+                    },
+                    set: { newVal in
+                        if appState.isRvpnConnected {
+                            Task {
+                                if newVal {
+                                    await appState.enableSystemProxy(askOverwrite: true)
+                                } else {
+                                    await appState.disableSystemProxy(forceClear: false)
+                                }
+                            }
+                        } else {
+                            var updated = appState.settings
+                            updated.autoSetProxy = newVal
+                            appState.settings = updated
+                            appState.persistQuickState()
+                        }
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .disabled(appState.settings.tunMode || appState.isBusy || appState.isUpdatingProxy)
             }
-            .disabled(appState.isRvpnConnected || appState.isBusy)
 
-            VStack(alignment: .leading, spacing: 4) {
+            Divider().opacity(0.35)
+
+            // TUN Mode toggle
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TUN 全局模式")
+                        .font(.subheadline.weight(.medium))
+                    Text("虚拟网卡全局接管（连接时需管理员授权）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { appState.settings.tunMode },
+                    set: { newVal in
+                        var updated = appState.settings
+                        updated.tunMode = newVal
+                        appState.settings = updated
+                        appState.persistQuickState()
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .disabled(appState.isRvpnConnected || appState.isBusy)
+            }
+
+            Divider().opacity(0.35)
+
+            // Compact Metadata Rows
+            VStack(spacing: 6) {
+                infoRow(
+                    label: "协议 / 服务器",
+                    value: "\(appState.settings.rvpnProtocol.rawValue) · \(appState.settings.serverAddress):\(appState.settings.serverPort)"
+                )
+                infoRow(
+                    label: "本地代理端口",
+                    value: "SOCKS5 :\(appState.settings.socks5Port)  HTTP :\(appState.settings.httpPort)"
+                )
+
                 HStack {
-                    Text("协议 / 服务器")
+                    Text("非校网流量")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(appState.settings.rvpnProtocol.rawValue) · \(appState.settings.serverAddress):\(appState.settings.serverPort)")
-                        .font(.caption.monospaced())
-                }
-                HStack {
-                    Text("本地代理端口")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("SOCKS5 :\(appState.settings.socks5Port)  HTTP :\(appState.settings.httpPort)")
-                        .font(.caption.monospaced())
-                }
-                if !appState.settings.resolvedDialDirectProxy.isEmpty {
-                    HStack {
-                        Text("非校网上游代理")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
+                    if !appState.settings.resolvedDialDirectProxy.isEmpty {
                         if appState.isRvpnConnected, let relayState = appState.upstreamRelayState {
                             switch relayState {
                             case .upstreamActive:
@@ -379,15 +503,17 @@ public struct MainView: View {
                                     .foregroundStyle(.orange)
                             }
                         } else {
-                            Text(appState.settings.resolvedDialDirectProxy)
+                            Text("串联 \(appState.settings.resolvedDialDirectProxy)")
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.blue)
                         }
+                    } else {
+                        Text("直连")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
-            .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
@@ -396,14 +522,14 @@ public struct MainView: View {
             HStack {
                 Text("网络接口")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     Task { await appState.refreshInterfaces() }
                 } label: {
-                    Label("刷新接口", systemImage: "arrow.clockwise")
+                    Label("刷新", systemImage: "arrow.clockwise")
+                        .font(.caption)
                 }
-                .buttonStyle(.borderless)
+                .liquidGlassButton()
                 .controlSize(.small)
                 .disabled(appState.isWebLogged || appState.isBusy)
             }
@@ -418,69 +544,283 @@ public struct MainView: View {
             .disabled(appState.isWebLogged || appState.isBusy)
             .help("只有同时连接有线和无线网络时需要指定接口")
 
-            HStack {
-                Text("认证地址")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(appState.settings.resolvedWebLoginURL)
-                    .font(.caption.monospaced())
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            Divider().opacity(0.35)
+
+            infoRow(label: "认证门户", value: appState.settings.resolvedWebLoginURL)
         }
     }
 
     private var l2tpSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("系统 VPN 名称")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(appState.settings.l2tpName)
-                        .font(.caption.monospaced())
-                }
-                HStack {
-                    Text("l2tpnoipsec 状态")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    let ok = L2TPService.hasPPPNoIPSecOptions()
-                    Text(ok ? "已配置" : "未配置")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(ok ? .green : .orange)
-                }
+            infoRow(label: "系统 VPN 名称", value: appState.settings.l2tpName)
+
+            HStack {
+                Text("l2tpnoipsec 配置")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                let ok = L2TPService.hasPPPNoIPSecOptions()
+                Text(ok ? "已就绪" : "未配置")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(ok ? .green : .orange)
             }
-            .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+
+            Divider().opacity(0.35)
 
             HStack(spacing: 8) {
                 Button("创建 L2TP VPN") {
                     appState.showCreateL2tpConfirm = true
                 }
-                .buttonStyle(.bordered)
+                .liquidGlassButton()
                 .controlSize(.small)
                 .disabled(appState.isL2tpConnected || appState.isBusy)
 
                 Button("设置静态路由") {
                     Task { await appState.requestSetStaticRoutes() }
                 }
-                .buttonStyle(.bordered)
+                .liquidGlassButton()
                 .controlSize(.small)
                 .disabled(appState.isBusy)
             }
         }
     }
 
-    // MARK: - Helpers
+    // MARK: - Collapsible Syntax-Colored Log Drawer
+
+    private var logDrawer: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Label("运行日志", systemImage: "terminal")
+                    .font(.subheadline.weight(.semibold))
+
+                Spacer()
+
+                Button {
+                    uiModel.autoScrollEnabled.toggle()
+                } label: {
+                    Image(systemName: uiModel.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle")
+                        .foregroundStyle(uiModel.autoScrollEnabled ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(uiModel.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
+
+                Button {
+                    appState.logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("清空当前日志")
+
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(appState.logManager.fullLogText, forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+                .help("复制全部日志")
+
+                Button {
+                    appState.exportLogs()
+                } label: {
+                    Label("导出", systemImage: "square.and.arrow.up")
+                        .font(.caption)
+                }
+                .liquidGlassButton()
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 28)
+            .padding(.bottom, 8)
+
+            // Filter Pills
+            HStack(spacing: 6) {
+                ForEach(LogFilter.allCases) { filter in
+                    let active = uiModel.logFilter == filter
+                    Button {
+                        uiModel.logFilter = filter
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.caption2.weight(active ? .semibold : .regular))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(active ? .primary : .secondary)
+                            .liquidGlassCapsule(tint: active ? .accentColor : nil, interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+                Text("\(filteredLogEntries.count) 条")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+
+            // Log Content Area inside glass container
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(filteredLogEntries) { entry in
+                            Text(entry.text)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(logLineColor(entry.text))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(entry.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .liquidGlassCard(cornerRadius: 16)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
+                .onChange(of: appState.logManager.lastEntryID) { lastID in
+                    guard uiModel.autoScrollEnabled, lastID > 0 else { return }
+                    if let targetID = filteredLogEntries.last?.id {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            proxy.scrollTo(targetID, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Small UI Helpers
+
+    private func toolbarGlassIconButton(
+        systemName: String,
+        help: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28)
+                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                .liquidGlassCapsule(tint: isActive ? .accentColor : nil, interactive: true)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func infoRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.caption.monospaced())
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    private var filteredLogEntries: [LogEntry] {
+        if uiModel.logFilter == .all {
+            return appState.logManager.entries
+        }
+        return appState.logManager.entries.filter { uiModel.logFilter.matches($0.text) }
+    }
+
+    private func logLineColor(_ text: String) -> Color {
+        if text.contains("失败") || text.contains("错误") || text.contains("[E]") {
+            return .red
+        }
+        if text.contains("警告") || text.contains("回退") || text.contains("断开") {
+            return .orange
+        }
+        if text.contains("-> VPN") {
+            return Color(red: 0.10, green: 0.56, blue: 0.90)
+        }
+        if text.contains("-> PROXY") {
+            return Color.purple
+        }
+        if text.contains("成功") || text.contains("KeepAlive") || text.contains("已恢复") {
+            return Color(red: 0.12, green: 0.68, blue: 0.44)
+        }
+        return .primary
+    }
+
+    private func modeIcon(_ mode: WorkMode) -> String {
+        switch mode {
+        case .rvpn: return "lock.shield"
+        case .webLogin: return "globe"
+        case .l2tp: return "cable.connector"
+        }
+    }
+
+    private var backdropTone: AmbientGlassBackdrop.Tone {
+        if appState.isBusy || (appState.isRvpnConnected && !appState.isRvpnReady) {
+            return .connecting
+        }
+        if appState.isRvpnConnected && appState.upstreamRelayState == .directFallback {
+            return .warning
+        }
+        return isPrimaryActive ? .connected : .idle
+    }
+
+    private var heroCardTint: Color? {
+        if appState.isBusy || (appState.isRvpnConnected && !appState.isRvpnReady) {
+            return .orange
+        }
+        if isPrimaryActive {
+            return Color(red: 0.08, green: 0.65, blue: 0.45)
+        }
+        return nil
+    }
 
     private var statusDotColor: Color {
-        if appState.isBusy { return .orange }
-        return isPrimaryActive ? .green : .secondary
+        if appState.isBusy || (appState.isRvpnConnected && !appState.isRvpnReady) {
+            return .orange
+        }
+        return isPrimaryActive ? Color(red: 0.14, green: 0.78, blue: 0.48) : Color.secondary.opacity(0.6)
+    }
+
+    private var heroSubtitle: String {
+        switch appState.mode {
+        case .rvpn:
+            if appState.isRvpnConnected {
+                if let ip = appState.assignedRvpnIP {
+                    return "校内分配 IP：\(ip) · 节点保活中"
+                }
+                return appState.isRvpnReady ? "校内隧道运行正常" : "正在进行身份验证与节点测速..."
+            }
+            return "点击下方按钮建立校内加密隧道"
+        case .webLogin:
+            return appState.isWebLogged ? "校园网页认证在线" : "适用于 ZJUWLAN 及宿舍有线网认证"
+        case .l2tp:
+            return appState.isL2tpConnected ? "系统 L2TP 隧道已建立" : "适用于校园有线网无 IPsec L2TP 拨号"
+        }
+    }
+
+    private var systemProxySubtitle: String {
+        if appState.settings.tunMode {
+            return "TUN 模式下已由虚拟网卡接管"
+        }
+        if appState.isRvpnConnected {
+            if appState.isSystemProxySet {
+                if let backup = appState.backedUpProxySummary {
+                    return "已接管（断开时恢复 \(backup)）"
+                }
+                return "已接管本机 HTTP/SOCKS5 系统代理"
+            }
+            return "未开启（仅本地代理端口可用）"
+        }
+        return appState.settings.autoSetProxy ? "连接就绪后自动接管，断开自动还原" : "连接后需手动开启或仅用端口转发"
+    }
+
+    private var networkEnvironmentBadge: String {
+        let d = appState.lastDetectResult
+        if d.isZjuLan { return "浙大有线网 (\(d.zjuLanGateway))" }
+        if d.isZjuWlanSecure { return "ZJUWLAN-Secure" }
+        if d.isZjuWlan { return "ZJUWLAN" }
+        if d.isZjuNet { return "ZJU 校园网" }
+        return d.isInternetAvailable ? "校外互联网" : "未检测到互联网"
     }
 
     private var isPrimaryActive: Bool {
@@ -489,6 +829,10 @@ public struct MainView: View {
         case .webLogin: return appState.isWebLogged
         case .l2tp: return appState.isL2tpConnected
         }
+    }
+
+    private var primaryButtonTint: Color {
+        isPrimaryActive ? .red : Color(red: 0.04, green: 0.45, blue: 0.85)
     }
 
     private var primaryButtonTitle: String {

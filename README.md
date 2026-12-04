@@ -19,12 +19,13 @@
   - 一键写入 `/etc/ppp/options`（`plugin L2TP.ppp` + `l2tpnoipsec`，解决浙大有线网无 IPsec L2TP 拨号）并生成 Apple `.mobileconfig` L2TP VPN 描述文件
   - 通过 `scutil --nc` 控制拨号、状态监控、定时 ICMP 连通性检测与自动重连
   - 一键添加/删除 11 条浙大校网静态路由（同时写入内核路由表与网络服务持久化配置）
-- **原生 macOS 体验**
-  - 菜单栏常驻图标与快捷操作（关闭窗口自动隐藏至菜单栏）
+- **原生 Apple Liquid Glass 体验**
+  - 原生适配 macOS 26+ **Liquid Glass**（液态玻璃卡片、胶囊切换器与玻璃按钮），向下兼容 macOS 13–15 细腻毛玻璃材质
+  - 紧凑主控制面板 + 可折叠彩色语法高亮日志抽屉（支持过滤与自动滚动锁定），隐藏标题栏融合窗口
+  - 菜单栏常驻与快捷操作、一键复制终端代理命令（`export http_proxy=...`）、macOS 系统设置风格侧边栏偏好页
   - 密码安全保存于 **macOS Keychain**
   - 开机静默自启动（LaunchAgent `-s`）与启动后自动连接
-  - 本机网络环境检测 + 二维码网络诊断（`diagnosis.myth.cx`）
-  - 实时日志面板与日志文件导出、单实例保护
+  - 本机网络环境检测 + 二维码网络诊断（`diagnosis.myth.cx`）、单实例保护
 
 ## 从源码构建与打包 DMG
 

@@ -42,7 +42,7 @@ public struct DiagnosisSheet: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .liquidGlassCard(cornerRadius: 14)
 
                     VStack(spacing: 8) {
                         if let qrImage = generateQRCode(from: res.diagnosisURLString) {
@@ -51,7 +51,8 @@ public struct DiagnosisSheet: View {
                                 .resizable()
                                 .frame(width: 170, height: 170)
                                 .padding(8)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
                         }
                         Text("使用手机扫码诊断")
                             .font(.caption)
@@ -68,6 +69,7 @@ public struct DiagnosisSheet: View {
                 Button("重新检测") {
                     Task { await appState.runNetworkDiagnosis() }
                 }
+                .liquidGlassButton()
                 .disabled(appState.isRunningDiagnosis)
 
                 Spacer()
@@ -75,7 +77,7 @@ public struct DiagnosisSheet: View {
                 Button("关闭") {
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -174,7 +176,7 @@ public struct AboutSheet: View {
                 Button("关闭") {
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .liquidGlassProminentButton(tint: Color(red: 0.04, green: 0.45, blue: 0.85))
                 .keyboardShortcut(.defaultAction)
             }
         }
