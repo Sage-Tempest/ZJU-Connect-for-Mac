@@ -133,7 +133,7 @@ public enum SystemProxyService {
         return httpEnabled || httpsEnabled || socksEnabled || pacEnabled
     }
 
-    /// Common local HTTP proxy ports used by Clash / Mihomo / Clash Verge / Surge / v2rayA etc.
+    /// Common local HTTP proxy ports used by third-party local HTTP proxy tools.
     private static let commonLocalProxyPorts: [UInt16] = [7890, 7897, 7891, 1087, 6152, 20171]
 
     /// Detects an active non-ZJU-Connect HTTP proxy (e.g. Clash 127.0.0.1:7890) from:

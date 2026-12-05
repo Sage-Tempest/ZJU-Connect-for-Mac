@@ -402,7 +402,7 @@ public struct GuideSheet: View {
                             guideCard(
                                 step: "2",
                                 title: "自动分流，零手写规则",
-                                body: "命中浙大内网与外文学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 RVPN；其余全部流量自动转发给 Clash 分流，实现校内网与科学上网完美共存。"
+                                body: "命中浙大内网与外文学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 RVPN；其余全部流量自动转发给上游代理分流，实现校内网与其他本地代理工具无缝共存。"
                             )
                             guideCard(
                                 step: "3",
