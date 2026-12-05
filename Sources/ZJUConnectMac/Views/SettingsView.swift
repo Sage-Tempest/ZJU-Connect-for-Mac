@@ -19,16 +19,6 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .l2tp: return "cable.connector"
         }
     }
-
-    var badgeColor: Color {
-        switch self {
-        case .common: return AppDesign.accentBlue
-        case .rvpn: return AppDesign.brandBrightBlue
-        case .proxyCoexistence: return AppDesign.proxyViolet
-        case .webLogin: return AppDesign.successGreen
-        case .l2tp: return AppDesign.warningAmber
-        }
-    }
 }
 
 @MainActor
@@ -37,6 +27,7 @@ private final class SettingsDraftModel: ObservableObject {
     @Published var draftPassword: String
     @Published var showPassword = false
     @Published var selectedCategory: SettingsCategory = .common
+    @Published var movingForward = true
     @Published var showPortForwarding = false
     @Published var validationMessage: String?
     @Published var isApplied = false
@@ -44,6 +35,15 @@ private final class SettingsDraftModel: ObservableObject {
     init(settings: AppSettings, password: String) {
         self.draft = settings
         self.draftPassword = password
+    }
+
+    func select(_ next: SettingsCategory) {
+        let all = SettingsCategory.allCases
+        let oldIdx = all.firstIndex(of: selectedCategory) ?? 0
+        let newIdx = all.firstIndex(of: next) ?? 0
+        guard oldIdx != newIdx else { return }
+        movingForward = newIdx > oldIdx
+        selectedCategory = next
     }
 }
 
@@ -61,7 +61,7 @@ public struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @StateObject private var model: SettingsDraftModel
-    @Namespace private var sidebarNamespace
+    @Namespace private var categoryPillNamespace
 
     public init(appState: AppState) {
         self.appState = appState
@@ -69,134 +69,122 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                // macOS System Settings style Sidebar with Smooth Sliding Highlight
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("设置")
-                        .font(AppTypography.sheetTitle)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 16)
-                        .padding(.bottom, 8)
+        ZStack {
+            AmbientGlassBackdrop(tone: .idle)
 
+            VStack(alignment: .leading, spacing: 14) {
+                UnifiedSheetHeader(
+                    icon: "gearshape.fill",
+                    title: "应用设置",
+                    subtitle: "配置浙大网络账号、RVPN 参数、上游代理共存与校园网选项"
+                )
+
+                // Floating Liquid Glass Capsule Switcher (matches MainView & GuideSheet)
+                HStack(spacing: 4) {
                     ForEach(SettingsCategory.allCases) { category in
                         let selected = model.selectedCategory == category
                         Button {
                             withAnimation(AppMotion.tabSwitch) {
-                                model.selectedCategory = category
+                                model.select(category)
                             }
                         } label: {
-                            HStack(spacing: 10) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(category.badgeColor.gradient)
-                                        .frame(width: 24, height: 24)
-                                    Image(systemName: category.icon)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                }
+                            HStack(spacing: 5) {
+                                Image(systemName: category.icon)
+                                    .font(.system(size: 11, weight: .semibold))
                                 Text(category.rawValue)
-                                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                                    .foregroundStyle(selected ? .primary : .secondary)
-                                Spacer()
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(selected ? .white : .secondary)
                             .background {
                                 if selected {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(AppDesign.accentBlue.opacity(0.16))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .strokeBorder(AppDesign.accentBlue.opacity(0.25), lineWidth: 0.8)
-                                        )
-                                        .matchedGeometryEffect(id: "activeSettingsRow", in: sidebarNamespace)
+                                    Capsule()
+                                        .fill(AppDesign.accentBlue)
+                                        .shadow(color: AppDesign.accentBlue.opacity(0.28), radius: 4, y: 1)
+                                        .matchedGeometryEffect(id: "activeSettingsTab", in: categoryPillNamespace)
                                 }
                             }
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
-
-                    Spacer()
                 }
-                .padding(.horizontal, 10)
-                .frame(width: 172)
-                .background(.ultraThinMaterial)
+                .padding(4)
+                .liquidGlassCapsule()
 
-                Divider().opacity(0.45)
-
-                // Detail Content with Lightweight Cross-Fade
+                // Adaptive Card Content with Direction-Aware Slide Transition
                 ZStack {
-                    Group {
-                        switch model.selectedCategory {
-                        case .common:
-                            commonTab
-                        case .rvpn:
-                            rvpnTab
-                        case .proxyCoexistence:
-                            proxyCoexistenceTab
-                        case .webLogin:
-                            webLoginTab
-                        case .l2tp:
-                            l2tpTab
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            switch model.selectedCategory {
+                            case .common:
+                                commonTab
+                            case .rvpn:
+                                rvpnTab
+                            case .proxyCoexistence:
+                                proxyCoexistenceTab
+                            case .webLogin:
+                                webLoginTab
+                            case .l2tp:
+                                l2tpTab
+                            }
                         }
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 1)
                     }
                     .id(model.selectedCategory)
-                    .transition(AppMotion.subtleRise)
+                    .transition(AppMotion.directionalSlide(forward: model.movingForward))
                 }
-                .animation(AppMotion.contentFade, value: model.selectedCategory)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+                .clipped()
+                .animation(AppMotion.tabSwitch, value: model.selectedCategory)
 
-            Divider().opacity(0.45)
-
-            // Bottom Action Bar
-            HStack(spacing: 10) {
-                Group {
-                    if let validationMessage = model.validationMessage {
-                        Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(AppTypography.caption)
-                            .foregroundStyle(AppDesign.dangerRed)
-                            .lineLimit(2)
-                            .transition(.opacity)
-                    } else if model.isApplied {
-                        Label("设置已保存", systemImage: "checkmark.circle.fill")
-                            .font(AppTypography.captionMedium)
-                            .foregroundStyle(AppDesign.successGreen)
-                            .transition(.opacity)
+                // Unified Bottom Action Bar
+                HStack(spacing: 10) {
+                    Group {
+                        if let validationMessage = model.validationMessage {
+                            Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
+                                .font(AppTypography.caption)
+                                .foregroundStyle(AppDesign.dangerRed)
+                                .lineLimit(2)
+                                .transition(.opacity)
+                        } else if model.isApplied {
+                            Label("设置已保存", systemImage: "checkmark.circle.fill")
+                                .font(AppTypography.captionMedium)
+                                .foregroundStyle(AppDesign.successGreen)
+                                .transition(.opacity)
+                        }
                     }
-                }
-                .animation(AppMotion.quickFeedback, value: model.validationMessage)
-                .animation(AppMotion.quickFeedback, value: model.isApplied)
+                    .animation(AppMotion.quickFeedback, value: model.validationMessage)
+                    .animation(AppMotion.quickFeedback, value: model.isApplied)
 
-                Spacer()
+                    Spacer()
 
-                Button {
-                    dismiss()
-                } label: {
-                    Text(model.isApplied ? "关闭" : "取消")
-                        .font(AppTypography.buttonLabel)
-                }
-                .liquidGlassButton()
-                .controlSize(.regular)
-                .keyboardShortcut(.cancelAction)
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text(model.isApplied ? "关闭" : "取消")
+                            .font(AppTypography.buttonLabel)
+                    }
+                    .liquidGlassButton()
+                    .controlSize(.regular)
+                    .keyboardShortcut(.cancelAction)
 
-                Button {
-                    applySettings()
-                } label: {
-                    Text("应用")
-                        .font(AppTypography.buttonLabel)
+                    Button {
+                        applySettings()
+                    } label: {
+                        Text("应用")
+                            .font(AppTypography.buttonLabel)
+                    }
+                    .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.defaultAction)
                 }
-                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                .controlSize(.regular)
-                .keyboardShortcut(.defaultAction)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(.ultraThinMaterial)
+            .padding(20)
         }
-        .frame(width: 700, height: 500)
+        .frame(width: 620, height: 520)
         .sheet(isPresented: $model.showPortForwarding) {
             PortForwardingSheet(
                 tcpPortForwarding: $model.draft.tcpPortForwarding,
@@ -205,122 +193,232 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Detail Forms
+    // MARK: - Unified Setting Cards
+
+    private func settingsCard<Content: View>(
+        title: String,
+        subtitle: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(AppTypography.sectionTitle)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(AppTypography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider().opacity(0.32)
+
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .adaptiveSurfaceCard(cornerRadius: 14)
+    }
+
+    private func toggleRow(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(AppTypography.controlLabel)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(AppTypography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Toggle("", isOn: isOn)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+        }
+    }
+
+    private func labeledFieldRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(AppTypography.controlLabel)
+                .frame(width: 112, alignment: .leading)
+            control()
+        }
+    }
+
+    // MARK: - Tabs
 
     private var commonTab: some View {
-        Form {
-            Section("浙大网络账号（密码安全保存于 macOS 钥匙串）") {
-                TextField("网络账号", text: $model.draft.username)
-                    .textFieldStyle(.roundedBorder)
-
-                HStack {
-                    if model.showPassword {
-                        TextField("网络密码", text: $model.draftPassword)
-                            .textFieldStyle(.roundedBorder)
-                    } else {
-                        SecureField("网络密码", text: $model.draftPassword)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    Button {
-                        model.showPassword.toggle()
-                    } label: {
-                        Label(model.showPassword ? "隐藏" : "显示", systemImage: model.showPassword ? "eye.slash" : "eye")
-                            .font(AppTypography.captionMedium)
-                    }
-                    .liquidGlassButton()
-                    .controlSize(.small)
-                    .help(model.showPassword ? "隐藏密码" : "显示密码")
+        VStack(alignment: .leading, spacing: 12) {
+            settingsCard(
+                title: "浙大网络账号",
+                subtitle: "密码通过 macOS 钥匙串加密存储，不会以明文保存在配置中"
+            ) {
+                labeledFieldRow("网络账号") {
+                    TextField("请输入学号 / 工号", text: $model.draft.username)
+                        .font(AppTypography.body)
+                        .textFieldStyle(.roundedBorder)
                 }
-                Text("注意：网络密码和浙大通行证密码可能不同。")
+
+                labeledFieldRow("网络密码") {
+                    HStack(spacing: 8) {
+                        if model.showPassword {
+                            TextField("请输入网络密码", text: $model.draftPassword)
+                                .font(AppTypography.body)
+                                .textFieldStyle(.roundedBorder)
+                        } else {
+                            SecureField("请输入网络密码", text: $model.draftPassword)
+                                .font(AppTypography.body)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        Button {
+                            model.showPassword.toggle()
+                        } label: {
+                            Label(model.showPassword ? "隐藏" : "显示", systemImage: model.showPassword ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(UniformCompactPillButtonStyle(isActive: model.showPassword))
+                        .help(model.showPassword ? "隐藏密码" : "显示密码")
+                    }
+                }
+
+                Text("提示：部分同学的校园网络密码与浙大统一身份认证密码不同，请填写上网专用密码。")
                     .font(AppTypography.caption)
+                    .lineSpacing(2)
                     .foregroundStyle(.secondary)
             }
 
-            Section("启动行为") {
-                Toggle("开机启动（静默驻留菜单栏）", isOn: $model.draft.autoStart)
-                Toggle("启动后自动连接", isOn: $model.draft.connectAfterStart)
+            settingsCard(title: "启动行为") {
+                toggleRow(
+                    "开机启动（静默驻留菜单栏）",
+                    subtitle: "登录 macOS 时自动在菜单栏后台启动",
+                    isOn: $model.draft.autoStart
+                )
+                Divider().opacity(0.28)
+                toggleRow(
+                    "启动后自动连接",
+                    subtitle: "打开应用时自动按上次模式建立连接",
+                    isOn: $model.draft.connectAfterStart
+                )
             }
         }
-        .formStyle(.grouped)
     }
 
     private var rvpnTab: some View {
-        Form {
-            Section("服务器与认证") {
-                Picker("RVPN 协议", selection: $model.draft.rvpnProtocol) {
-                    ForEach(RVPNProtocol.allCases) { item in
-                        Text(item.rawValue).tag(item)
+        VStack(alignment: .leading, spacing: 12) {
+            settingsCard(title: "服务器与认证") {
+                labeledFieldRow("RVPN 协议") {
+                    Picker("", selection: $model.draft.rvpnProtocol) {
+                        ForEach(RVPNProtocol.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
                     }
-                }
-                Picker("登录方式", selection: $model.draft.authAccountType) {
-                    ForEach(AuthAccountType.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                TextField("服务器地址", text: $model.draft.serverAddress)
-                    .textFieldStyle(.roundedBorder)
-
-                HStack(spacing: 16) {
-                    LabeledContent("服务器端口") {
-                        TextField("", value: $model.draft.serverPort, format: .number.grouping(.never))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 80)
-                    }
-                    LabeledContent("SOCKS5 端口") {
-                        TextField("", value: $model.draft.socks5Port, format: .number.grouping(.never))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 80)
-                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
                 }
 
+                labeledFieldRow("登录方式") {
+                    Picker("", selection: $model.draft.authAccountType) {
+                        ForEach(AuthAccountType.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                labeledFieldRow("服务器地址") {
+                    TextField("rvpn.zju.edu.cn", text: $model.draft.serverAddress)
+                        .font(AppTypography.mono)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                Divider().opacity(0.28)
+
                 HStack(spacing: 16) {
-                    LabeledContent("HTTP 端口") {
-                        TextField("", value: $model.draft.httpPort, format: .number.grouping(.never))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 80)
-                    }
-                    LabeledContent("重连等待 (s)") {
-                        TextField("", value: $model.draft.rvpnReconnectTime, format: .number.grouping(.never))
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 80)
-                    }
+                    portInputField(label: "服务器端口", value: $model.draft.serverPort)
+                    portInputField(label: "SOCKS5 端口", value: $model.draft.socks5Port)
+                }
+
+                HStack(spacing: 16) {
+                    portInputField(label: "HTTP 端口", value: $model.draft.httpPort)
+                    portInputField(label: "重连等待 (s)", value: $model.draft.rvpnReconnectTime)
                 }
             }
 
-            Section("连接与高级选项") {
-                Toggle("连接就绪后自动接管系统代理", isOn: $model.draft.autoSetProxy)
-                Toggle("自动选择最佳线路", isOn: $model.draft.multiLine)
-                Toggle("断线自动重连", isOn: $model.draft.rvpnAutoReconnect)
-                Toggle("代理全部流量（仅调试用）", isOn: $model.draft.proxyAll)
-                Toggle("自动设置路由（TUN 模式）", isOn: $model.draft.autoAddRoute)
-                Toggle("DNS 劫持（TUN 模式）", isOn: $model.draft.hijackDns)
-                Toggle("调试模式", isOn: $model.draft.debugMode)
+            settingsCard(title: "连接与高级选项") {
+                toggleRow("连接就绪后自动接管系统代理", isOn: $model.draft.autoSetProxy)
+                Divider().opacity(0.24)
+                toggleRow("自动选择最佳线路", isOn: $model.draft.multiLine)
+                Divider().opacity(0.24)
+                toggleRow("断线自动重连", isOn: $model.draft.rvpnAutoReconnect)
+                Divider().opacity(0.24)
+                toggleRow("自动设置路由（TUN 模式）", isOn: $model.draft.autoAddRoute)
+                Divider().opacity(0.24)
+                toggleRow("DNS 劫持（TUN 模式）", isOn: $model.draft.hijackDns)
+                Divider().opacity(0.24)
+                toggleRow("代理全部流量（仅调试用）", isOn: $model.draft.proxyAll)
+                Divider().opacity(0.24)
+                toggleRow("调试模式", isOn: $model.draft.debugMode)
+                Divider().opacity(0.24)
 
                 HStack {
-                    Text("TCP / UDP 端口转发")
-                    Spacer()
-                    Button("编辑规则...") {
-                        model.showPortForwarding = true
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("TCP / UDP 端口转发")
+                            .font(AppTypography.controlLabel)
+                        let ruleCount = PortForwardingParser.format(
+                            tcp: model.draft.tcpPortForwarding,
+                            udp: model.draft.udpPortForwarding
+                        ).split(separator: "\n").count
+                        Text(ruleCount > 0 ? "已配置 \(ruleCount) 条转发规则" : "支持映射校内 RDP / SSH 等服务到本地端口")
+                            .font(AppTypography.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .liquidGlassButton()
-                    .controlSize(.small)
+                    Spacer()
+                    Button {
+                        model.showPortForwarding = true
+                    } label: {
+                        Label("编辑规则...", systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(UniformCompactPillButtonStyle())
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func portInputField(label: String, value: Binding<Int>) -> some View {
+        HStack {
+            Text(label)
+                .font(AppTypography.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            TextField("", value: value, format: .number.grouping(.never))
+                .font(AppTypography.mono)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 82)
+        }
     }
 
     private var proxyCoexistenceTab: some View {
-        Form {
-            Section("与 Clash 等代理工具智能共存") {
-                Toggle("非校网流量转发给上游 HTTP 代理", isOn: $model.draft.enableDialDirectProxy)
+        VStack(alignment: .leading, spacing: 12) {
+            settingsCard(
+                title: "与 Clash 等代理工具智能共存",
+                subtitle: "校内网与学术数据库走 RVPN，其余流量自动串联上游代理"
+            ) {
+                toggleRow(
+                    "非校网流量转发给上游 HTTP 代理",
+                    isOn: $model.draft.enableDialDirectProxy
+                )
 
                 HStack(spacing: 8) {
                     TextField("例如 http://127.0.0.1:7897", text: $model.draft.dialDirectProxy)
+                        .font(AppTypography.mono)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!model.draft.enableDialDirectProxy)
 
-                    Button("自动检测") {
+                    Button {
                         if let detected = SystemProxyService.detectExternalHTTPProxyURL(
                             excludingHTTPPort: model.draft.httpPort,
                             excludingSocksPort: model.draft.socks5Port
@@ -331,64 +429,94 @@ public struct SettingsView: View {
                         } else {
                             model.validationMessage = "未检测到正在运行的其他系统 HTTP 代理，请手动填写（如 http://127.0.0.1:7897）"
                         }
+                    } label: {
+                        Label("自动检测", systemImage: "sparkle.magnifyingglass")
                     }
-                    .liquidGlassButton()
-                    .controlSize(.small)
+                    .buttonStyle(UniformCompactPillButtonStyle())
                 }
 
-                Text("未命中校内网与学术数据库的流量自动转发给上游代理（目前仅支持 HTTP 代理，如 Clash 混合端口）。\n若上游代理未启动或中途退出，客户端内置中继会自动无缝切为直连并弹窗提醒；重新启动后自动切回，全程无需重连 RVPN。")
+                Text("目前仅支持 HTTP 代理（如 Clash 混合端口）。若上游代理未启动或中途退出，内置智能中继会自动无缝回退直连并提醒；重新启动后自动切回，全程无需重连 RVPN。")
                     .font(AppTypography.caption)
                     .lineSpacing(2.5)
                     .foregroundStyle(.secondary)
             }
 
-            Section("系统代理保护") {
-                Toggle("断开或退出时自动恢复原系统代理", isOn: $model.draft.restorePreviousProxy)
-                Text("连接 RVPN 接管系统代理时会自动备份原有代理配置；断开时若原代理仍在运行则自动还原，若已关闭则自动清空系统代理。")
-                    .font(AppTypography.caption)
-                    .lineSpacing(2.5)
-                    .foregroundStyle(.secondary)
+            settingsCard(title: "系统代理保护") {
+                toggleRow(
+                    "断开或退出时自动恢复原系统代理",
+                    subtitle: "接管系统代理前自动备份原配置；断开时若原代理仍在运行则还原，否则清空系统代理",
+                    isOn: $model.draft.restorePreviousProxy
+                )
             }
         }
-        .formStyle(.grouped)
     }
 
     private var webLoginTab: some View {
-        Form {
-            Section("网页认证门户") {
-                Toggle("是否为海宁校区（zjuwlan.intl.zju.edu.cn）", isOn: $model.draft.intlUrl)
-                Toggle("是否自定义登录 URL", isOn: $model.draft.enableCustomUrl)
-                TextField("自定义登录 URL", text: $model.draft.customUrl)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(!model.draft.enableCustomUrl)
+        VStack(alignment: .leading, spacing: 12) {
+            settingsCard(
+                title: "网页认证门户",
+                subtitle: "适用于 ZJUWLAN 与宿舍有线网 Web 认证"
+            ) {
+                toggleRow(
+                    "海宁国际校区（zjuwlan.intl.zju.edu.cn）",
+                    isOn: $model.draft.intlUrl
+                )
+                Divider().opacity(0.28)
+                toggleRow(
+                    "自定义认证登录 URL",
+                    isOn: $model.draft.enableCustomUrl
+                )
+
+                labeledFieldRow("自定义 URL") {
+                    TextField("https://net.zju.edu.cn", text: $model.draft.customUrl)
+                        .font(AppTypography.mono)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(!model.draft.enableCustomUrl)
+                }
             }
         }
-        .formStyle(.grouped)
     }
 
     private var l2tpTab: some View {
-        Form {
-            Section("系统 L2TP 配置") {
-                TextField("L2TP VPN 名称", text: $model.draft.l2tpName)
-                    .textFieldStyle(.roundedBorder)
-                Text("建议仅使用英文字母（默认 ZJUVPN），需与 macOS 系统设置中的 VPN 名称一致。")
+        VStack(alignment: .leading, spacing: 12) {
+            settingsCard(
+                title: "系统 L2TP 配置",
+                subtitle: "需与 macOS「系统设置 → VPN」中的 L2TP 名称一致"
+            ) {
+                labeledFieldRow("L2TP VPN 名称") {
+                    TextField("ZJUVPN", text: $model.draft.l2tpName)
+                        .font(AppTypography.mono)
+                        .textFieldStyle(.roundedBorder)
+                }
+                Text("建议仅使用英文字母或数字（默认 ZJUVPN），避免系统命令行调用异常。")
                     .font(AppTypography.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("断线检测与自动重连") {
-                Toggle("自动检测互联网连接并重连", isOn: $model.draft.l2tpAutoReconnect)
-                TextField("检测使用的公网 IP", text: $model.draft.l2tpCheckIp)
-                    .textFieldStyle(.roundedBorder)
-                    .help("可以 ping 的公网 IP，用于检测是否有互联网连接（默认 223.5.5.5）")
-                LabeledContent("检测时间间隔 (s)") {
-                    TextField("", value: $model.draft.l2tpCheckTime, format: .number.grouping(.never))
+            settingsCard(title: "断线检测与自动重连") {
+                toggleRow(
+                    "自动检测互联网连接并重连",
+                    isOn: $model.draft.l2tpAutoReconnect
+                )
+                Divider().opacity(0.28)
+                labeledFieldRow("检测公网 IP") {
+                    TextField("223.5.5.5", text: $model.draft.l2tpCheckIp)
+                        .font(AppTypography.mono)
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 90)
+                        .help("可以 ping 的公网 IP，用于检测是否有互联网连接（默认 223.5.5.5）")
+                }
+                labeledFieldRow("检测间隔 (秒)") {
+                    HStack {
+                        TextField("", value: $model.draft.l2tpCheckTime, format: .number.grouping(.never))
+                            .font(AppTypography.mono)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 96)
+                        Spacer()
+                    }
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - Validation & Save
@@ -399,13 +527,13 @@ public struct SettingsView: View {
         if model.draft.serverPort < 1 || model.draft.serverPort > 65535
             || model.draft.socks5Port < 1 || model.draft.socks5Port > 65535
             || model.draft.httpPort < 1 || model.draft.httpPort > 65535 {
-            model.selectedCategory = .rvpn
+            withAnimation(AppMotion.tabSwitch) { model.select(.rvpn) }
             model.validationMessage = "端口号必须在 1 - 65535 之间"
             return
         }
 
         if model.draft.socks5Port == model.draft.httpPort {
-            model.selectedCategory = .rvpn
+            withAnimation(AppMotion.tabSwitch) { model.select(.rvpn) }
             model.validationMessage = "SOCKS5 端口与 HTTP 端口不能相同"
             return
         }
@@ -413,15 +541,15 @@ public struct SettingsView: View {
         if model.draft.enableDialDirectProxy {
             let normalized = AppSettings.normalizeHTTPProxyURL(model.draft.dialDirectProxy)
             guard AppSettings.isValidHTTPProxyURL(normalized) else {
-                model.selectedCategory = .proxyCoexistence
+                withAnimation(AppMotion.tabSwitch) { model.select(.proxyCoexistence) }
                 model.validationMessage = "上游代理格式无效，请填写 HTTP 代理地址（例如 http://127.0.0.1:7897）"
                 return
             }
             if let url = URL(string: normalized),
                let host = url.host?.lowercased(),
-               (host == "127.0.0.1" || host == "localhost"),
+               (host == "127.0.0.1" || host == "localhost" || host == "::1"),
                url.port == model.draft.httpPort || url.port == model.draft.socks5Port {
-                model.selectedCategory = .proxyCoexistence
+                withAnimation(AppMotion.tabSwitch) { model.select(.proxyCoexistence) }
                 model.validationMessage = "上游代理端口不能与 ZJU Connect 自身端口相同，避免代理死循环"
                 return
             }
@@ -429,26 +557,26 @@ public struct SettingsView: View {
         }
 
         if model.draft.rvpnReconnectTime < 1 || model.draft.rvpnReconnectTime > 86400 {
-            model.selectedCategory = .rvpn
+            withAnimation(AppMotion.tabSwitch) { model.select(.rvpn) }
             model.validationMessage = "自动重连时间必须在 1 - 86400 秒之间"
             return
         }
 
         let checkIp = model.draft.l2tpCheckIp.trimmingCharacters(in: .whitespacesAndNewlines)
         if model.draft.l2tpAutoReconnect && checkIp.isEmpty {
-            model.selectedCategory = .l2tp
+            withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
             model.validationMessage = "检测使用的 IP 不能为空"
             return
         }
         if !AppSettings.isValidIPv4(checkIp) {
-            model.selectedCategory = .l2tp
+            withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
             model.validationMessage = "请填写有效的 IPv4 地址（例如 223.5.5.5）"
             return
         }
         model.draft.l2tpCheckIp = checkIp
 
         if model.draft.l2tpCheckTime < 1 || model.draft.l2tpCheckTime > 86400 {
-            model.selectedCategory = .l2tp
+            withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
             model.validationMessage = "检测时间间隔必须在 1 - 86400 秒之间"
             return
         }
@@ -482,57 +610,62 @@ public struct PortForwardingSheet: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            UnifiedSheetHeader(
-                icon: "arrow.left.arrow.right.circle.fill",
-                title: "端口转发规则",
-                subtitle: "一行一条（支持 TCP / UDP），保存并重连 RVPN 后生效"
-            )
+        ZStack {
+            AmbientGlassBackdrop(tone: .idle)
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text("• RDP 示例：TCP,127.0.0.1:9850,10.10.98.98:13389")
-                    .font(AppTypography.mono)
-                    .foregroundStyle(.secondary)
-                Text("• SSH 示例：TCP,0.0.0.0:9852,10.10.98.98:2222")
-                    .font(AppTypography.mono)
-                    .foregroundStyle(.secondary)
-            }
-
-            TextEditor(text: $model.rulesText)
-                .font(AppTypography.mono)
-                .frame(minHeight: 160)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+            VStack(alignment: .leading, spacing: 14) {
+                UnifiedSheetHeader(
+                    icon: "arrow.left.arrow.right.circle.fill",
+                    title: "端口转发规则",
+                    subtitle: "一行一条（支持 TCP / UDP），保存并重连 RVPN 后生效"
                 )
 
-            HStack {
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Text("取消")
-                        .font(AppTypography.buttonLabel)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("• RDP 示例：TCP,127.0.0.1:9850,10.10.98.98:13389")
+                        .font(AppTypography.mono)
+                        .foregroundStyle(.secondary)
+                    Text("• SSH 示例：TCP,0.0.0.0:9852,10.10.98.98:2222")
+                        .font(AppTypography.mono)
+                        .foregroundStyle(.secondary)
                 }
-                .liquidGlassButton()
-                .controlSize(.regular)
-                .keyboardShortcut(.cancelAction)
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .adaptiveSurfaceCard(cornerRadius: 12)
 
-                Button {
-                    let parsed = PortForwardingParser.parse(text: model.rulesText)
-                    tcpPortForwarding = parsed.tcp
-                    udpPortForwarding = parsed.udp
-                    dismiss()
-                } label: {
-                    Text("确定")
-                        .font(AppTypography.buttonLabel)
+                TextEditor(text: $model.rulesText)
+                    .font(AppTypography.mono)
+                    .frame(minHeight: 150)
+                    .padding(6)
+                    .adaptiveSurfaceCard(cornerRadius: 12)
+
+                HStack {
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("取消")
+                            .font(AppTypography.buttonLabel)
+                    }
+                    .liquidGlassButton()
+                    .controlSize(.regular)
+                    .keyboardShortcut(.cancelAction)
+
+                    Button {
+                        let parsed = PortForwardingParser.parse(text: model.rulesText)
+                        tcpPortForwarding = parsed.tcp
+                        udpPortForwarding = parsed.udp
+                        dismiss()
+                    } label: {
+                        Text("确定")
+                            .font(AppTypography.buttonLabel)
+                    }
+                    .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.defaultAction)
                 }
-                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                .controlSize(.regular)
-                .keyboardShortcut(.defaultAction)
             }
+            .padding(20)
         }
-        .padding(20)
-        .frame(width: 520, height: 350)
+        .frame(width: 520, height: 380)
     }
 }

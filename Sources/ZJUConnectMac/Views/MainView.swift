@@ -50,8 +50,12 @@ public struct MainView: View {
 
             HStack(spacing: 0) {
                 controlSurface
-                    .frame(width: 424)
-                    .frame(maxHeight: .infinity)
+                    .frame(
+                        minWidth: appState.showLogDrawer ? 424 : nil,
+                        idealWidth: 424,
+                        maxWidth: appState.showLogDrawer ? 424 : .infinity,
+                        maxHeight: .infinity
+                    )
 
                 if appState.showLogDrawer {
                     Divider()

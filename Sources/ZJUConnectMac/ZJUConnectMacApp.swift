@@ -108,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private weak var mainWindow: NSWindow?
     private var logDrawerCancellable: AnyCancellable?
     private var lastExpandedWidth: CGFloat = 900
+    private var lastExpandedHeight: CGFloat = 592
     private let collapsedWidth: CGFloat = 424
     private let defaultHeight: CGFloat = 592
     private var shouldStartMinimized = false
@@ -188,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.styleMask.insert(.fullSizeContentView)
+            window.collectionBehavior.insert(.fullScreenNone)
             window.isMovableByWindowBackground = true
             updateMainWindowSize(expanded: appState.showLogDrawer, animated: false)
             if shouldStartMinimized {
@@ -203,34 +205,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let currentFrame = window.frame
 
         if expanded {
-            let targetWidth = max(840, lastExpandedWidth)
-            let targetHeight = max(defaultHeight, currentFrame.height)
-            window.minSize = NSSize(width: 840, height: 568)
-            window.maxSize = NSSize(width: 1440, height: 960)
+            let targetWidth = min(1440, max(860, lastExpandedWidth))
+            let targetHeight = min(880, max(defaultHeight, lastExpandedHeight))
+            window.styleMask.insert(.resizable)
+            window.standardWindowButton(.zoomButton)?.isEnabled = true
+            window.minSize = NSSize(width: 860, height: defaultHeight)
+            window.maxSize = NSSize(width: 1440, height: 880)
 
             var newOriginX = currentFrame.origin.x
+            var newOriginY = currentFrame.maxY - targetHeight
             if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
                 let overflowRight = (newOriginX + targetWidth) - (visible.maxX - 12)
                 if overflowRight > 0 {
                     newOriginX = max(visible.minX + 12, newOriginX - overflowRight)
                 }
+                if newOriginY < visible.minY + 12 {
+                    newOriginY = visible.minY + 12
+                }
             }
-            let newOriginY = currentFrame.maxY - targetHeight
             let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: targetWidth, height: targetHeight)
             window.setFrame(targetFrame, display: true, animate: animated)
         } else {
             if currentFrame.width >= 820 {
                 lastExpandedWidth = currentFrame.width
+                lastExpandedHeight = currentFrame.height
             }
             let targetWidth = collapsedWidth
-            let targetHeight = min(max(defaultHeight, currentFrame.height), 760)
-            window.minSize = NSSize(width: collapsedWidth, height: 568)
-            window.maxSize = NSSize(width: collapsedWidth, height: 760)
+            let targetHeight = defaultHeight
+            window.minSize = NSSize(width: collapsedWidth, height: defaultHeight)
+            window.maxSize = NSSize(width: collapsedWidth, height: defaultHeight)
+            window.styleMask.remove(.resizable)
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
 
             let newOriginY = currentFrame.maxY - targetHeight
             let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: targetWidth, height: targetHeight)
             window.setFrame(targetFrame, display: true, animate: animated)
         }
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard sender === mainWindow else { return frameSize }
+        if !appState.showLogDrawer {
+            return NSSize(width: collapsedWidth, height: defaultHeight)
+        }
+        return NSSize(
+            width: min(1440, max(860, frameSize.width)),
+            height: min(880, max(defaultHeight, frameSize.height))
+        )
+    }
+
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        guard window === mainWindow else { return true }
+        return appState.showLogDrawer
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
