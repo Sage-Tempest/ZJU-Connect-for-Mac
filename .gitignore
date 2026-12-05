@@ -11,6 +11,7 @@ DerivedData/
 dist/
 *.dmg
 *.app/
+DesignAssets/
 Resources/Binaries/*
 !Resources/Binaries/.gitkeep
 
