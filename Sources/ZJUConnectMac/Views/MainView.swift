@@ -27,6 +27,21 @@ private enum LogFilter: String, CaseIterable, Identifiable {
 @MainActor
 private final class MainUIModel: ObservableObject {
     @Published var copiedProxyToast = false
+    private var toastResetTask: Task<Void, Never>?
+
+    func showCopiedProxyToast() {
+        toastResetTask?.cancel()
+        withAnimation(AppMotion.quickFeedback) {
+            copiedProxyToast = true
+        }
+        toastResetTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(AppMotion.quickFeedback) {
+                self?.copiedProxyToast = false
+            }
+        }
+    }
 }
 
 @MainActor
@@ -63,7 +78,7 @@ public struct MainView: View {
 
                     HStack(spacing: 0) {
                         if transitionScale < 0.999 {
-                            controlSurface(showTallOverview: false, topSafePadding: 32)
+                            controlSurface(showTallOverview: false, topSafePadding: 28)
                                 .frame(width: baseW, height: baseH)
                                 .scaleEffect(transitionScale, anchor: .topLeading)
                                 .frame(width: leftColumnWidth, height: geo.size.height, alignment: .topLeading)
@@ -73,8 +88,7 @@ public struct MainView: View {
                         }
 
                         if remainingWidth > 12 {
-                            Divider()
-                                .opacity(0.32)
+                            SubtleDivider()
                                 .padding(.vertical, 16)
 
                             LogDrawerView(
@@ -95,7 +109,7 @@ public struct MainView: View {
                     let baseH: CGFloat = 616
                     let scale = min(geo.size.width / baseW, geo.size.height / baseH)
 
-                    controlSurface(showTallOverview: false, topSafePadding: 32)
+                    controlSurface(showTallOverview: false, topSafePadding: 28)
                         .frame(width: baseW, height: baseH)
                         .scaleEffect(scale, anchor: .center)
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -332,9 +346,6 @@ public struct MainView: View {
                     Button {
                         guard item != appState.mode else { return }
                         Task {
-                            withAnimation(AppMotion.tabSwitch) {
-                                // Smooth visual switch handled cleanly alongside async mode setup
-                            }
                             await appState.switchMode(to: item)
                         }
                     } label: {
@@ -403,14 +414,7 @@ public struct MainView: View {
                     Spacer()
                     Button {
                         appState.copyTerminalProxyCommand()
-                        withAnimation(AppMotion.quickFeedback) {
-                            uiModel.copiedProxyToast = true
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                            withAnimation(AppMotion.quickFeedback) {
-                                uiModel.copiedProxyToast = false
-                            }
-                        }
+                        uiModel.showCopiedProxyToast()
                     } label: {
                         Label(
                             uiModel.copiedProxyToast ? "已复制 export 命令" : "复制终端代理命令",
@@ -531,7 +535,7 @@ public struct MainView: View {
                                 if newVal {
                                     await appState.enableSystemProxy(askOverwrite: true)
                                 } else {
-                                    await appState.disableSystemProxy(forceClear: false)
+                                    await appState.disableSystemProxy(forceClear: false, waitForInFlight: true)
                                 }
                             }
                         } else {
@@ -553,7 +557,7 @@ public struct MainView: View {
                 )
             }
 
-            Divider().opacity(0.35)
+            SubtleDivider()
 
             // TUN Mode toggle
             HStack {
@@ -580,7 +584,7 @@ public struct MainView: View {
                 .disabled(appState.isRvpnConnected || appState.isBusy)
             }
 
-            Divider().opacity(0.35)
+            SubtleDivider()
 
             // Compact Metadata Rows
             VStack(spacing: 6) {
@@ -650,7 +654,7 @@ public struct MainView: View {
             .disabled(appState.isWebLogged || appState.isBusy)
             .help("只有同时连接有线和无线网络时需要指定接口")
 
-            Divider().opacity(0.35)
+            SubtleDivider()
 
             infoRow(label: "认证门户", value: appState.settings.resolvedWebLoginURL)
         }

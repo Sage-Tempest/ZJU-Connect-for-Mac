@@ -8,7 +8,8 @@ public final class KeychainService: Sendable {
 
     public init() {}
 
-    public func savePassword(_ password: String) {
+    @discardableResult
+    public func savePassword(_ password: String) -> Bool {
         let data = Data(password.utf8)
 
         let query: [String: Any] = [
@@ -17,24 +18,33 @@ public final class KeychainService: Sendable {
             kSecAttrAccount as String: Self.account
         ]
 
-        SecItemDelete(query as CFDictionary)
+        // Always purge any legacy plaintext/Base64 fallback from UserDefaults
+        UserDefaults.standard.removeObject(forKey: Self.fallbackDefaultsKey)
 
         if password.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.fallbackDefaultsKey)
-            return
+            SecItemDelete(query as CFDictionary)
+            return true
+        }
+
+        // Prefer in-place SecItemUpdate first to preserve existing Keychain ACLs across builds
+        let updateAttributes: [String: Any] = [
+            kSecValueData as String: data
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+
+        if updateStatus != errSecItemNotFound {
+            SecItemDelete(query as CFDictionary)
         }
 
         var addQuery = query
         addQuery[kSecValueData as String] = data
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
 
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
-        if status == errSecSuccess {
-            UserDefaults.standard.removeObject(forKey: Self.fallbackDefaultsKey)
-        } else {
-            // Fallback when running in environments without Keychain access
-            UserDefaults.standard.set(data.base64EncodedString(), forKey: Self.fallbackDefaultsKey)
-        }
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        return addStatus == errSecSuccess
     }
 
     public func loadPassword() -> String {
@@ -49,12 +59,15 @@ public final class KeychainService: Sendable {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecSuccess, let data = item as? Data, let str = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.removeObject(forKey: Self.fallbackDefaultsKey)
             return str
         }
 
+        // One-time migration if a legacy fallback entry exists: migrate into Keychain and delete from UserDefaults
         if let b64 = UserDefaults.standard.string(forKey: Self.fallbackDefaultsKey),
            let data = Data(base64Encoded: b64),
            let str = String(data: data, encoding: .utf8) {
+            _ = savePassword(str)
             return str
         }
 

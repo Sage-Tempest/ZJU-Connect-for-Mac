@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var lastExpandedSize = NSSize(width: 900, height: 616)
     private var shouldStartMinimized = false
     private var isQuitting = false
+    private var isSecondaryInstance = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         shouldStartMinimized = ProcessInfo.processInfo.arguments.contains("-s")
@@ -50,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             let others = running.filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
             if !others.isEmpty {
+                isSecondaryInstance = true
                 DistributedNotificationCenter.default().post(name: Self.reopenNotification, object: nil)
                 others.first?.activate(options: [.activateIgnoringOtherApps])
                 NSApp.terminate(nil)
@@ -262,6 +264,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Never touch system proxy / backup / state if exiting as a duplicate secondary instance!
+        guard !isSecondaryInstance else { return }
         isQuitting = true
         appState.cleanUpWhenQuit()
     }

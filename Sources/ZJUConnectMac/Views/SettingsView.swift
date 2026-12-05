@@ -165,20 +165,16 @@ public struct SettingsView: View {
                         dismiss()
                     } label: {
                         Text(model.isApplied ? "关闭" : "取消")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassButton()
-                    .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
 
                     Button {
                         applySettings()
                     } label: {
                         Text("应用")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .controlSize(.regular)
                     .keyboardShortcut(.defaultAction)
                 }
             }
@@ -419,15 +415,22 @@ public struct SettingsView: View {
                         .disabled(!model.draft.enableDialDirectProxy)
 
                     Button {
-                        if let detected = SystemProxyService.detectExternalHTTPProxyURL(
-                            excludingHTTPPort: model.draft.httpPort,
-                            excludingSocksPort: model.draft.socks5Port
-                        ) {
-                            model.draft.dialDirectProxy = detected
-                            model.draft.enableDialDirectProxy = true
-                            model.validationMessage = nil
-                        } else {
-                            model.validationMessage = "未检测到正在运行的其他系统 HTTP 代理，请手动填写（如 http://127.0.0.1:7890）"
+                        let excludedHTTP = model.draft.httpPort
+                        let excludedSocks = model.draft.socks5Port
+                        Task {
+                            let detected = await Task.detached(priority: .userInitiated) {
+                                SystemProxyService.detectExternalHTTPProxyURL(
+                                    excludingHTTPPort: excludedHTTP,
+                                    excludingSocksPort: excludedSocks
+                                )
+                            }.value
+                            if let detected {
+                                model.draft.dialDirectProxy = detected
+                                model.draft.enableDialDirectProxy = true
+                                model.validationMessage = nil
+                            } else {
+                                model.validationMessage = "未检测到正在运行的其他系统 HTTP 代理，请手动填写（如 http://127.0.0.1:7890）"
+                            }
                         }
                     } label: {
                         Label("自动检测", systemImage: "sparkle.magnifyingglass")
@@ -461,7 +464,7 @@ public struct SettingsView: View {
                     "海宁国际校区（zjuwlan.intl.zju.edu.cn）",
                     isOn: $model.draft.intlUrl
                 )
-                Divider().opacity(0.28)
+                SubtleDivider()
                 toggleRow(
                     "自定义认证登录 URL",
                     isOn: $model.draft.enableCustomUrl
@@ -498,11 +501,12 @@ public struct SettingsView: View {
                     "自动检测互联网连接并重连",
                     isOn: $model.draft.l2tpAutoReconnect
                 )
-                Divider().opacity(0.28)
+                SubtleDivider()
                 labeledFieldRow("检测公网 IP") {
                     TextField("223.5.5.5", text: $model.draft.l2tpCheckIp)
                         .font(AppTypography.mono)
                         .textFieldStyle(.roundedBorder)
+                        .disabled(!model.draft.l2tpAutoReconnect)
                         .help("可以 ping 的公网 IP，用于检测是否有互联网连接（默认 223.5.5.5）")
                 }
                 labeledFieldRow("检测间隔 (秒)") {
@@ -511,7 +515,8 @@ public struct SettingsView: View {
                             .font(AppTypography.mono)
                             .textFieldStyle(.roundedBorder)
                             .multilineTextAlignment(.trailing)
-                            .frame(width: 96)
+                            .frame(width: 82)
+                            .disabled(!model.draft.l2tpAutoReconnect)
                         Spacer()
                     }
                 }
@@ -563,17 +568,23 @@ public struct SettingsView: View {
         }
 
         let checkIp = model.draft.l2tpCheckIp.trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.draft.l2tpAutoReconnect && checkIp.isEmpty {
-            withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
-            model.validationMessage = "检测使用的 IP 不能为空"
-            return
-        }
-        if !AppSettings.isValidIPv4(checkIp) {
+        if model.draft.l2tpAutoReconnect {
+            if checkIp.isEmpty {
+                withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
+                model.validationMessage = "检测使用的 IP 不能为空"
+                return
+            }
+            if !AppSettings.isValidIPv4(checkIp) {
+                withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
+                model.validationMessage = "请填写有效的 IPv4 地址（例如 223.5.5.5）"
+                return
+            }
+        } else if !checkIp.isEmpty && !AppSettings.isValidIPv4(checkIp) {
             withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
             model.validationMessage = "请填写有效的 IPv4 地址（例如 223.5.5.5）"
             return
         }
-        model.draft.l2tpCheckIp = checkIp
+        model.draft.l2tpCheckIp = checkIp.isEmpty ? "223.5.5.5" : checkIp
 
         if model.draft.l2tpCheckTime < 1 || model.draft.l2tpCheckTime > 86400 {
             withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
@@ -634,8 +645,9 @@ public struct PortForwardingSheet: View {
 
                 TextEditor(text: $model.rulesText)
                     .font(AppTypography.mono)
+                    .scrollContentBackground(.hidden)
                     .frame(minHeight: 150)
-                    .padding(6)
+                    .padding(8)
                     .adaptiveSurfaceCard(cornerRadius: 12)
 
                 HStack {
@@ -644,10 +656,8 @@ public struct PortForwardingSheet: View {
                         dismiss()
                     } label: {
                         Text("取消")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassButton()
-                    .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
 
                     Button {
@@ -657,10 +667,8 @@ public struct PortForwardingSheet: View {
                         dismiss()
                     } label: {
                         Text("确定")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .controlSize(.regular)
                     .keyboardShortcut(.defaultAction)
                 }
             }

@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "0.2.18-dev"
+    public static let appVersion = "0.2.19-dev"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -80,6 +80,11 @@ public final class AppState: ObservableObject {
     private var zjuConnectController: ZjuConnectController?
     private var upstreamProxyRelay: UpstreamProxyRelay?
     private var activeRvpnSessionID: UUID?
+    private var activeRvpnHttpPort: Int = 11081
+    private var activeRvpnSocks5Port: Int = 11080
+    private var activeRvpnTunMode: Bool = false
+    private var rvpnAutoReconnectAttempts: Int = 0
+    private let maxRvpnAutoReconnectAttempts = 5
 
     private var isRvpnLoginError = false
     private var isRvpnAccessDenied = false
@@ -198,9 +203,12 @@ public final class AppState: ObservableObject {
         self.settings = newSettings
         self.password = newPassword
         settingsStore.save(newSettings)
-        keychainService.savePassword(newPassword)
+        let savedToKeychain = keychainService.savePassword(newPassword)
         let autoStartWarning = AutoStartService.setEnabled(newSettings.autoStart)
         logManager.append("设置已保存")
+        if !savedToKeychain && !newPassword.isEmpty {
+            logManager.append("警告：密码未能写入 macOS 钥匙串（本次运行仍生效，重启后可能需要重新输入），请在钥匙串访问中允许本应用访问")
+        }
         if let autoStartWarning {
             logManager.append(autoStartWarning)
         }
@@ -266,11 +274,13 @@ public final class AppState: ObservableObject {
     // MARK: - Primary & Secondary Actions
 
     public func performPrimaryAction() async {
+        guard !isBusy else { return }
         switch mode {
         case .rvpn:
             if isRvpnConnected {
                 disconnectRVPN(manual: true)
             } else {
+                rvpnAutoReconnectAttempts = 0
                 await connectRVPN()
             }
         case .webLogin:
@@ -382,6 +392,9 @@ public final class AppState: ObservableObject {
         let controller = ZjuConnectController()
         let sid = controller.sessionID
         self.activeRvpnSessionID = sid
+        self.activeRvpnHttpPort = settings.httpPort
+        self.activeRvpnSocks5Port = settings.socks5Port
+        self.activeRvpnTunMode = settings.tunMode
         self.isRvpnReady = false
         self.assignedRvpnIP = nil
         self.upstreamProxyRelay = activeRelay
@@ -390,15 +403,20 @@ public final class AppState: ObservableObject {
         if let relay = activeRelay {
             let upstreamAddr = relay.upstreamDisplayAddress
             relay.onStateChanged = { [weak self] newState in
-                Task { @MainActor in
-                    self?.handleUpstreamRelayStateChanged(newState, upstreamAddress: upstreamAddr, sessionID: sid)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.handleUpstreamRelayStateChanged(newState, upstreamAddress: upstreamAddr, sessionID: sid)
+                    }
                 }
             }
         }
 
         controller.onEvent = { [weak self] eventSessionID, event in
-            Task { @MainActor in
-                self?.handleRvpnEvent(event, sessionID: eventSessionID)
+            // Use DispatchQueue.main.async instead of unstructured Task to guarantee strict FIFO event order
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handleRvpnEvent(event, sessionID: eventSessionID)
+                }
             }
         }
         self.zjuConnectController = controller
@@ -546,10 +564,11 @@ public final class AppState: ObservableObject {
         case .ready:
             if !isRvpnReady {
                 isRvpnReady = true
+                rvpnAutoReconnectAttempts = 0
                 isRvpnAccessDenied = false
                 isRvpnLoginError = false
                 onStatusChanged?()
-                if settings.autoSetProxy && !settings.tunMode && !isSystemProxySet {
+                if settings.autoSetProxy && !activeRvpnTunMode && !isSystemProxySet {
                     Task { [weak self] in
                         await self?.enableSystemProxy(askOverwrite: true)
                     }
@@ -611,12 +630,27 @@ public final class AppState: ObservableObject {
             && !isRvpnAccessDenied
             && settings.rvpnAutoReconnect
             && isRvpnConnected
+            && rvpnAutoReconnectAttempts < maxRvpnAutoReconnectAttempts
+            && !(activeRvpnTunMode && !isRvpnReady)
 
         if shouldAutoReconnect {
-            let delaySeconds = max(1, settings.rvpnReconnectTime)
-            logManager.append("RVPN 意外断开，将在 \(delaySeconds) 秒后自动重连...")
+            rvpnAutoReconnectAttempts += 1
+            let baseDelay = max(1, settings.rvpnReconnectTime)
+            let backoffShift = min(rvpnAutoReconnectAttempts - 1, 4)
+            let delaySeconds = min(30, baseDelay * (1 << backoffShift))
+            logManager.append("RVPN 意外断开，将在 \(delaySeconds) 秒后自动重连（第 \(rvpnAutoReconnectAttempts)/\(maxRvpnAutoReconnectAttempts) 次）...")
             isRvpnReady = false
+            pendingChallenge = nil
+            stopSystemProxyGuard()
+            upstreamProxyRelay?.stop()
+            upstreamProxyRelay = nil
+            upstreamRelayState = nil
             onStatusChanged?()
+            if isSystemProxySet || isUpdatingProxy {
+                Task { [weak self] in
+                    await self?.disableSystemProxy(forceClear: false, waitForInFlight: true)
+                }
+            }
             rvpnReconnectTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
                 guard !Task.isCancelled else { return }
@@ -670,10 +704,10 @@ public final class AppState: ObservableObject {
     // MARK: - System Proxy
 
     public func toggleSystemProxy() async {
-        guard !isUpdatingProxy else { return }
         if isSystemProxySet {
-            await disableSystemProxy(forceClear: false)
+            await disableSystemProxy(forceClear: false, waitForInFlight: true)
         } else {
+            guard !isUpdatingProxy else { return }
             await enableSystemProxy(askOverwrite: true)
         }
     }
@@ -693,14 +727,16 @@ public final class AppState: ObservableObject {
     }
 
     public func applySystemProxyNow() async {
-        guard !isUpdatingProxy, isRvpnConnected, !settings.tunMode else { return }
+        guard !isUpdatingProxy, isRvpnConnected, !activeRvpnTunMode else { return }
+        let httpPort = activeRvpnHttpPort
+        let socksPort = activeRvpnSocks5Port
         isUpdatingProxy = true
         defer { isUpdatingProxy = false }
 
         if settings.restorePreviousProxy {
             if let snapshot = await SystemProxyService.backupCurrentProxyIfNeeded(
-                ownHTTPPort: settings.httpPort,
-                ownSocksPort: settings.socks5Port
+                ownHTTPPort: httpPort,
+                ownSocksPort: socksPort
             ), let summary = snapshot.primarySummary {
                 backedUpProxySummary = summary
                 logManager.append("已备份原有系统代理（\(summary)），断开或退出时将自动恢复")
@@ -708,12 +744,12 @@ public final class AppState: ObservableObject {
         }
 
         let configured = await SystemProxyService.setSystemProxy(
-            httpPort: settings.httpPort,
-            socks5Port: settings.socks5Port
+            httpPort: httpPort,
+            socks5Port: socksPort
         )
 
         // Guard against race: RVPN may have disconnected while `networksetup` was running.
-        guard isRvpnConnected && !settings.tunMode else {
+        guard isRvpnConnected && !activeRvpnTunMode else {
             let outcome = await SystemProxyService.restoreOrClearSystemProxy(restorePrevious: settings.restorePreviousProxy)
             isSystemProxySet = false
             backedUpProxySummary = nil
@@ -726,9 +762,16 @@ public final class AppState: ObservableObject {
             return
         }
 
+        guard !configured.isEmpty else {
+            isSystemProxySet = false
+            logManager.append("警告：未能为任何活跃网络服务设置系统代理，请检查网络接口连接状态或手动使用本地代理 127.0.0.1:\(httpPort)")
+            onStatusChanged?()
+            return
+        }
+
         isSystemProxySet = true
-        let list = configured.isEmpty ? "默认网络服务" : configured.joined(separator: "、")
-        logManager.append("已设置系统代理（HTTP 127.0.0.1:\(settings.httpPort)，SOCKS5 127.0.0.1:\(settings.socks5Port)），服务：\(list)")
+        let list = configured.joined(separator: "、")
+        logManager.append("已设置系统代理（HTTP 127.0.0.1:\(httpPort)，SOCKS5 127.0.0.1:\(socksPort)），服务：\(list)")
         startSystemProxyGuard()
         onStatusChanged?()
     }
@@ -743,8 +786,8 @@ public final class AppState: ObservableObject {
         }
         guard !isUpdatingProxy else { return }
         if !forceClear && !isSystemProxySet && !SystemProxyService.isPointingToOwnProxy(
-            ownHTTPPort: settings.httpPort,
-            ownSocksPort: settings.socks5Port
+            ownHTTPPort: activeRvpnHttpPort,
+            ownSocksPort: activeRvpnSocks5Port
         ) {
             return
         }
@@ -771,6 +814,8 @@ public final class AppState: ObservableObject {
     private func startSystemProxyGuard() {
         stopSystemProxyGuard()
         proxyGuardRecoveryTimestamps.removeAll()
+        let guardedHttpPort = activeRvpnHttpPort
+        let guardedSocksPort = activeRvpnSocks5Port
 
         systemProxyGuardTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -779,13 +824,13 @@ public final class AppState: ObservableObject {
 
                 await MainActor.run {
                     guard let self else { return }
-                    guard self.isRvpnConnected, self.isSystemProxySet, !self.isUpdatingProxy, !self.settings.tunMode else {
+                    guard self.isRvpnConnected, self.isSystemProxySet, !self.isUpdatingProxy, !self.activeRvpnTunMode else {
                         return
                     }
 
                     let stillMine = SystemProxyService.isPointingToOwnProxy(
-                        ownHTTPPort: self.settings.httpPort,
-                        ownSocksPort: self.settings.socks5Port
+                        ownHTTPPort: guardedHttpPort,
+                        ownSocksPort: guardedSocksPort
                     )
                     if stillMine { return }
 
@@ -814,14 +859,14 @@ public final class AppState: ObservableObject {
                         self.isUpdatingProxy = true
                         defer { self.isUpdatingProxy = false }
                         _ = await SystemProxyService.setSystemProxy(
-                            httpPort: self.settings.httpPort,
-                            socks5Port: self.settings.socks5Port
+                            httpPort: guardedHttpPort,
+                            socks5Port: guardedSocksPort
                         )
                         if !self.isRvpnConnected || !self.isSystemProxySet {
                             _ = await SystemProxyService.restoreOrClearSystemProxy(restorePrevious: self.settings.restorePreviousProxy)
                             return
                         }
-                        self.logManager.append("检测到系统代理配置变化（切换网络或被其他程序修改），已自动维持为 ZJU Connect（127.0.0.1:\(self.settings.httpPort)）")
+                        self.logManager.append("检测到系统代理配置变化（切换网络或被其他程序修改），已自动维持为 ZJU Connect（127.0.0.1:\(guardedHttpPort)）")
                     }
                 }
             }
@@ -1041,7 +1086,7 @@ public final class AppState: ObservableObject {
                 guard !Task.isCancelled else { break }
                 let reachable = await ShellRunner.sendIcmpEcho(targetIP: checkIP, timeoutMs: 1200)
                 await MainActor.run {
-                    guard let self, self.isL2tpConnected else { return }
+                    guard !Task.isCancelled, let self, self.isL2tpConnected, !self.isBusy else { return }
                     if reachable {
                         self.logManager.append("自动检测结果：L2TP VPN 连接正常")
                     } else {
@@ -1060,6 +1105,7 @@ public final class AppState: ObservableObject {
     // MARK: - Advanced Actions (Create L2TP, Static Routes, Diagnosis)
 
     public func executeCreateL2tpVPN() async {
+        guard !isBusy else { return }
         let name = settings.l2tpName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else {
             showError("L2TP VPN 名称不能为空")
@@ -1067,11 +1113,13 @@ public final class AppState: ObservableObject {
         }
 
         isBusy = true
+        onStatusChanged?()
         logManager.append("正在配置 /etc/ppp/options (l2tpnoipsec) 并生成 L2TP 描述文件...")
 
         let pppRes = await L2TPService.configurePPPNoIPSecOptions()
         if pppRes.exitCode != 0 {
             isBusy = false
+            onStatusChanged?()
             let msg = pppRes.stderr.isEmpty ? "用户取消了管理员授权" : pppRes.stderr
             logManager.append("写入 /etc/ppp/options 失败：\(msg)")
             showError("写入 /etc/ppp/options 失败：\n\(msg)")
@@ -1083,24 +1131,29 @@ public final class AppState: ObservableObject {
             let profileURL = try L2TPService.generateL2TPMobileConfig(vpnName: name, username: settings.username)
             NSWorkspace.shared.open(profileURL)
             isBusy = false
-            logManager.append("已生成 L2TP 描述文件：\(profileURL.path)")
+            onStatusChanged?()
+            logManager.append("已生成 L2TP 描述文件：\(profileURL.lastPathComponent)")
             activeAlert = AlertMessage(
                 title: "已准备创建 L2TP VPN",
                 message: "1. 已自动写入 /etc/ppp/options（开启 l2tpnoipsec 无 IPsec 支持）。\n2. 已生成并打开描述文件「\(profileURL.lastPathComponent)」。\n\n请在「系统设置 -> 通用 -> 设备管理（或描述文件）」中点击安装该配置，完成后即可直接点击「连接 L2TP」。"
             )
         } catch {
             isBusy = false
+            onStatusChanged?()
             logManager.append("生成 L2TP 描述文件失败：\(error.localizedDescription)")
             showError("生成 L2TP 描述文件失败：\(error.localizedDescription)")
         }
     }
 
     public func requestSetStaticRoutes() async {
+        guard !isBusy else { return }
         isBusy = true
+        onStatusChanged?()
         logManager.append("正在检测浙大有线网网关...")
         let detect = await NetworkDetectorService.detect()
         lastDetectResult = detect
         isBusy = false
+        onStatusChanged?()
 
         guard detect.isZjuLan, !detect.zjuLanGateway.isEmpty else {
             showError("未检测到 ZJU 有线网，无法设置静态路由！\n如果你正在使用路由器，请在路由器端设置静态路由。")
@@ -1112,14 +1165,16 @@ public final class AppState: ObservableObject {
     }
 
     public func confirmSetStaticRoutes() async {
-        guard let gateway = pendingStaticRouteGateway else { return }
+        guard !isBusy, let gateway = pendingStaticRouteGateway else { return }
         let service = pendingStaticRouteService
         pendingStaticRouteGateway = nil
         pendingStaticRouteService = nil
 
         isBusy = true
+        onStatusChanged?()
         let res = await L2TPService.setStaticRoutes(gateway: gateway, ethernetServiceName: service)
         isBusy = false
+        onStatusChanged?()
 
         if res.exitCode == 0 {
             logManager.append("设置静态路由成功！（网关：\(gateway)）")
@@ -1136,10 +1191,13 @@ public final class AppState: ObservableObject {
     }
 
     public func executeDeleteStaticRoutes() async {
+        guard !isBusy else { return }
         isBusy = true
+        onStatusChanged?()
         let service = lastDetectResult.zjuLanServiceName.isEmpty ? nil : lastDetectResult.zjuLanServiceName
         let res = await L2TPService.deleteStaticRoutes(ethernetServiceName: service)
         isBusy = false
+        onStatusChanged?()
 
         if res.exitCode == 0 {
             logManager.append("删除静态路由成功！")
@@ -1191,8 +1249,9 @@ public final class AppState: ObservableObject {
         showSettings = false
         showGuide = false
         showAbout = false
-        isRunningDiagnosis = true
         showDiagnosis = true
+        guard !isRunningDiagnosis else { return }
+        isRunningDiagnosis = true
         let result = await NetworkDetectorService.detect()
         lastDetectResult = result
         logManager.append(result.formattedLogLine, showTimestamp: false)
@@ -1219,6 +1278,7 @@ public final class AppState: ObservableObject {
     // MARK: - Shutdown Cleanup
 
     public func cleanUpWhenQuit() {
+        guard hasStarted else { return }
         persistQuickState()
         rvpnReconnectTask?.cancel()
         stopSystemProxyGuard()
@@ -1229,8 +1289,8 @@ public final class AppState: ObservableObject {
         upstreamRelayState = nil
         zjuConnectController?.stop(waitForExit: true)
         if isSystemProxySet || SystemProxyService.isPointingToOwnProxy(
-            ownHTTPPort: settings.httpPort,
-            ownSocksPort: settings.socks5Port
+            ownHTTPPort: activeRvpnHttpPort,
+            ownSocksPort: activeRvpnSocks5Port
         ) {
             SystemProxyService.restoreOrClearSystemProxySynchronously(restorePrevious: settings.restorePreviousProxy)
             isSystemProxySet = false

@@ -41,9 +41,12 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
     public var upstreamDisplayAddress: String { "\(upstreamHost):\(upstreamPort)" }
 
     private let queue = DispatchQueue(label: "com.zjuconnect.mac.upstream-relay", qos: .userInitiated)
+    private let probeQueue = DispatchQueue(label: "com.zjuconnect.mac.upstream-probe", qos: .utility)
     private let lock = NSLock()
     private var listener: NWListener?
     private var monitorTimer: DispatchSourceTimer?
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private var lastFallbackProbeTime: Date = .distantPast
     private var _listenPort: UInt16 = 0
     private var _state: UpstreamRelayState?
     private var isStopped = false
@@ -139,16 +142,39 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
     }
 
     public func stop() {
-        let (lis, timer) = lock.withLock { () -> (NWListener?, DispatchSourceTimer?) in
+        let (lis, timer, conns) = lock.withLock { () -> (NWListener?, DispatchSourceTimer?, [NWConnection]) in
             isStopped = true
             let l = listener
             let t = monitorTimer
+            let c = Array(activeConnections.values)
             listener = nil
             monitorTimer = nil
-            return (l, t)
+            activeConnections.removeAll()
+            onStateChanged = nil
+            return (l, t, c)
         }
         timer?.cancel()
         lis?.cancel()
+        for conn in conns {
+            conn.stateUpdateHandler = nil
+            conn.cancel()
+        }
+    }
+
+    private func trackConnection(_ conn: NWConnection) -> Bool {
+        lock.withLock {
+            guard !isStopped else { return false }
+            activeConnections[ObjectIdentifier(conn)] = conn
+            return true
+        }
+    }
+
+    private func closeConnection(_ conn: NWConnection) {
+        lock.withLock {
+            _ = activeConnections.removeValue(forKey: ObjectIdentifier(conn))
+        }
+        conn.stateUpdateHandler = nil
+        conn.cancel()
     }
 
     deinit {
@@ -158,7 +184,7 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
     // MARK: - Health Monitor
 
     private func startHealthMonitor() {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let timer = DispatchSource.makeTimerSource(queue: probeQueue)
         timer.schedule(deadline: .now() + 3.0, repeating: 3.0)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
@@ -173,26 +199,32 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
     }
 
     private func updateState(_ newState: UpstreamRelayState) {
-        let changed: Bool = lock.withLock {
-            guard !isStopped else { return false }
-            if _state == newState { return false }
+        let callback: (@Sendable (UpstreamRelayState) -> Void)? = lock.withLock {
+            guard !isStopped else { return nil }
+            if _state == newState { return nil }
             _state = newState
-            return true
+            return onStateChanged
         }
-        if changed {
-            onStateChanged?(newState)
-        }
+        callback?(newState)
     }
 
     // MARK: - Connection Handling
 
     private func handleIncomingClient(_ client: NWConnection) {
+        guard trackConnection(client) else {
+            client.cancel()
+            return
+        }
         client.start(queue: queue)
         let headerDone = OnceFlag()
         // Prevent slowloris / stuck half-open client sockets from leaking memory or descriptors
-        queue.asyncAfter(deadline: .now() + 10.0) {
+        queue.asyncAfter(deadline: .now() + 10.0) { [weak self] in
             if headerDone.tryClaim() {
-                client.cancel()
+                if let self {
+                    self.closeConnection(client)
+                } else {
+                    client.cancel()
+                }
             }
         }
         readHTTPHeader(from: client, accumulated: Data(), headerDone: headerDone)
@@ -205,9 +237,9 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
                 client.cancel()
                 return
             }
-            if error != nil {
+            if error != nil || self.lock.withLock({ self.isStopped }) {
                 _ = headerDone.tryClaim()
-                client.cancel()
+                self.closeConnection(client)
                 return
             }
 
@@ -225,7 +257,7 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
             if isComplete || buffer.count > 65536 {
                 _ = headerDone.tryClaim()
-                client.cancel()
+                self.closeConnection(client)
                 return
             }
 
@@ -234,18 +266,34 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
     }
 
     private func dispatchClientRequest(client: NWConnection, rawRequest: Data) {
-        // Fast path: if health monitor knows upstream is down, try a quick check or go direct immediately;
-        // if upstream is expected up (or unknown), try connecting to upstream with fast timeout and fall back to direct on failure.
-        let knownDown = lock.withLock { _state == .directFallback }
+        // Fast path: if health monitor knows upstream is down, serve directly without blocking I/O queue,
+        // and opportunistically trigger a rate-limited background probe so Clash recovery is still detected fast.
+        let (stopped, knownDown, shouldBackgroundProbe): (Bool, Bool, Bool) = lock.withLock {
+            if isStopped { return (true, false, false) }
+            let down = (_state == .directFallback)
+            guard down else { return (false, false, false) }
+            let now = Date()
+            if now.timeIntervalSince(lastFallbackProbeTime) >= 1.5 {
+                lastFallbackProbeTime = now
+                return (false, true, true)
+            }
+            return (false, true, false)
+        }
+        guard !stopped else {
+            closeConnection(client)
+            return
+        }
 
         if knownDown {
-            // Double-check quickly in case Clash was just reopened within the last 3 seconds
-            if Self.probeTCPSync(host: upstreamHost, port: upstreamPort, timeoutMs: 80) {
-                updateState(.upstreamActive)
-                connectViaUpstream(client: client, rawRequest: rawRequest)
-            } else {
-                connectDirectly(client: client, rawRequest: rawRequest)
+            if shouldBackgroundProbe {
+                probeQueue.async { [weak self] in
+                    guard let self, !self.lock.withLock({ self.isStopped }) else { return }
+                    if Self.probeTCPSync(host: self.upstreamHost, port: self.upstreamPort, timeoutMs: 120) {
+                        self.updateState(.upstreamActive)
+                    }
+                }
             }
+            connectDirectly(client: client, rawRequest: rawRequest)
         } else {
             connectViaUpstream(client: client, rawRequest: rawRequest)
         }
@@ -259,14 +307,25 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(upstreamHost), port: port)
         let upstream = NWConnection(to: endpoint, using: .tcp)
+        guard trackConnection(upstream) else {
+            closeConnection(client)
+            upstream.cancel()
+            return
+        }
         let once = OnceFlag()
 
         let timeoutMs: Int = (upstreamHost == "127.0.0.1" || upstreamHost.lowercased() == "localhost") ? 350 : 1500
         queue.asyncAfter(deadline: .now() + .milliseconds(timeoutMs)) { [weak self] in
             if once.tryClaim() {
-                upstream.cancel()
-                self?.updateState(.directFallback)
-                self?.connectDirectly(client: client, rawRequest: rawRequest)
+                if let self {
+                    self.closeConnection(upstream)
+                    self.updateState(.directFallback)
+                    self.connectDirectly(client: client, rawRequest: rawRequest)
+                } else {
+                    upstream.stateUpdateHandler = nil
+                    upstream.cancel()
+                    client.cancel()
+                }
             }
         }
 
@@ -274,28 +333,34 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
             guard let self else {
                 upstream.stateUpdateHandler = nil
                 upstream.cancel()
+                client.cancel()
                 return
             }
             switch state {
             case .ready:
                 upstream.stateUpdateHandler = nil
                 guard once.tryClaim() else {
-                    upstream.cancel()
+                    self.closeConnection(upstream)
                     return
                 }
                 self.updateState(.upstreamActive)
-                upstream.send(content: rawRequest, completion: .contentProcessed { sendErr in
+                upstream.send(content: rawRequest, completion: .contentProcessed { [weak self] sendErr in
                     if sendErr != nil {
-                        client.cancel()
-                        upstream.cancel()
+                        self?.closeConnection(client) ?? client.cancel()
+                        self?.closeConnection(upstream) ?? upstream.cancel()
                         return
                     }
-                    self.bridgeBidirectionally(client, upstream)
+                    if let self {
+                        self.bridgeBidirectionally(client, upstream)
+                    } else {
+                        client.cancel()
+                        upstream.cancel()
+                    }
                 })
             case .failed, .waiting:
                 upstream.stateUpdateHandler = nil
                 if once.tryClaim() {
-                    upstream.cancel()
+                    self.closeConnection(upstream)
                     self.updateState(.directFallback)
                     self.connectDirectly(client: client, rawRequest: rawRequest)
                 }
@@ -316,12 +381,23 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(parsed.targetHost), port: nwPort)
         let remote = NWConnection(to: endpoint, using: .tcp)
+        guard trackConnection(remote) else {
+            closeConnection(client)
+            remote.cancel()
+            return
+        }
         let once = OnceFlag()
 
         queue.asyncAfter(deadline: .now() + 10.0) { [weak self] in
             if once.tryClaim() {
-                remote.cancel()
-                self?.sendErrorAndClose(client, status: "504 Gateway Timeout")
+                if let self {
+                    self.closeConnection(remote)
+                    self.sendErrorAndClose(client, status: "504 Gateway Timeout")
+                } else {
+                    remote.stateUpdateHandler = nil
+                    remote.cancel()
+                    client.cancel()
+                }
             }
         }
 
@@ -329,45 +405,59 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
             guard let self else {
                 remote.stateUpdateHandler = nil
                 remote.cancel()
+                client.cancel()
                 return
             }
             switch state {
             case .ready:
                 remote.stateUpdateHandler = nil
                 guard once.tryClaim() else {
-                    remote.cancel()
+                    self.closeConnection(remote)
                     return
                 }
 
                 if parsed.isConnect {
                     let okResp = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
-                    client.send(content: okResp, completion: .contentProcessed { err in
+                    client.send(content: okResp, completion: .contentProcessed { [weak self] err in
                         if err != nil {
-                            client.cancel()
-                            remote.cancel()
+                            self?.closeConnection(client) ?? client.cancel()
+                            self?.closeConnection(remote) ?? remote.cancel()
                             return
                         }
                         if !parsed.directForwardData.isEmpty {
-                            remote.send(content: parsed.directForwardData, completion: .contentProcessed { sendErr in
+                            remote.send(content: parsed.directForwardData, completion: .contentProcessed { [weak self] sendErr in
                                 if sendErr != nil {
-                                    client.cancel()
-                                    remote.cancel()
+                                    self?.closeConnection(client) ?? client.cancel()
+                                    self?.closeConnection(remote) ?? remote.cancel()
                                     return
                                 }
-                                self.bridgeBidirectionally(client, remote)
+                                if let self {
+                                    self.bridgeBidirectionally(client, remote)
+                                } else {
+                                    client.cancel()
+                                    remote.cancel()
+                                }
                             })
-                        } else {
+                        } else if let self {
                             self.bridgeBidirectionally(client, remote)
+                        } else {
+                            client.cancel()
+                            remote.cancel()
                         }
                     })
                 } else {
-                    remote.send(content: parsed.directForwardData, completion: .contentProcessed { sendErr in
+                    remote.send(content: parsed.directForwardData, completion: .contentProcessed { [weak self] sendErr in
                         if sendErr != nil {
-                            client.cancel()
-                            remote.cancel()
+                            self?.closeConnection(client) ?? client.cancel()
+                            self?.closeConnection(remote) ?? remote.cancel()
                             return
                         }
-                        self.bridgeBidirectionally(client, remote)
+                        if let self {
+                            self.bridgeBidirectionally(client, remote)
+                        } else {
+                            client.cancel()
+                            remote.cancel()
+                        }
                     })
                 }
             case .waiting(let err):
@@ -376,14 +466,14 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
                    code == .ECONNREFUSED || code == .EHOSTUNREACH || code == .ENETUNREACH {
                     remote.stateUpdateHandler = nil
                     if once.tryClaim() {
-                        remote.cancel()
+                        self.closeConnection(remote)
                         self.sendErrorAndClose(client, status: "502 Bad Gateway")
                     }
                 }
             case .failed:
                 remote.stateUpdateHandler = nil
                 if once.tryClaim() {
-                    remote.cancel()
+                    self.closeConnection(remote)
                     self.sendErrorAndClose(client, status: "502 Bad Gateway")
                 }
             default:
@@ -396,8 +486,8 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
     private func sendErrorAndClose(_ client: NWConnection, status: String) {
         let resp = Data("HTTP/1.1 \(status)\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8)
-        client.send(content: resp, completion: .contentProcessed { _ in
-            client.cancel()
+        client.send(content: resp, completion: .contentProcessed { [weak self] _ in
+            self?.closeConnection(client) ?? client.cancel()
         })
     }
 
@@ -431,26 +521,36 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
     private func pipeOneWay(from source: NWConnection, to destination: NWConnection, closeState: BidirectionalCloseState) {
         source.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-            let relay = self
+            guard let relay = self, !relay.lock.withLock({ relay.isStopped }) else {
+                if closeState.markAborted() {
+                    self?.closeConnection(source) ?? source.cancel()
+                    self?.closeConnection(destination) ?? destination.cancel()
+                }
+                return
+            }
+
             if let data, !data.isEmpty {
-                destination.send(content: data, completion: .contentProcessed { sendError in
+                destination.send(content: data, completion: .contentProcessed { [weak relay] sendError in
                     if sendError != nil {
                         if closeState.markAborted() {
-                            source.cancel()
-                            destination.cancel()
+                            relay?.closeConnection(source) ?? source.cancel()
+                            relay?.closeConnection(destination) ?? destination.cancel()
                         }
                         return
                     }
                     if isComplete {
                         // Propagate TCP FIN half-close without aborting the reverse direction
-                        destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                        destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak relay] _ in
                             if closeState.markDirectionFinished() {
-                                source.cancel()
-                                destination.cancel()
+                                relay?.closeConnection(source) ?? source.cancel()
+                                relay?.closeConnection(destination) ?? destination.cancel()
                             }
                         })
-                    } else {
-                        relay?.pipeOneWay(from: source, to: destination, closeState: closeState)
+                    } else if let relay {
+                        relay.pipeOneWay(from: source, to: destination, closeState: closeState)
+                    } else if closeState.markAborted() {
+                        source.cancel()
+                        destination.cancel()
                     }
                 })
                 return
@@ -458,18 +558,18 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
             if error != nil {
                 if closeState.markAborted() {
-                    destination.cancel()
-                    source.cancel()
+                    relay.closeConnection(destination)
+                    relay.closeConnection(source)
                 }
             } else if isComplete {
-                destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                destination.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak relay] _ in
                     if closeState.markDirectionFinished() {
-                        source.cancel()
-                        destination.cancel()
+                        relay?.closeConnection(source) ?? source.cancel()
+                        relay?.closeConnection(destination) ?? destination.cancel()
                     }
                 })
             } else {
-                relay?.pipeOneWay(from: source, to: destination, closeState: closeState)
+                relay.pipeOneWay(from: source, to: destination, closeState: closeState)
             }
         }
     }
@@ -539,11 +639,18 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
         guard !host.isEmpty else { return nil }
 
+        let hasExplicitConnection = lines.dropFirst().contains { $0.lowercased().hasPrefix("connection:") }
         var rewrittenLines: [String] = ["\(method) \(originTarget) \(version)"]
         for line in lines.dropFirst() {
-            if line.lowercased().hasPrefix("proxy-connection:") {
-                let val = line.dropFirst("proxy-connection:".count).trimmingCharacters(in: .whitespaces)
-                rewrittenLines.append("Connection: \(val)")
+            let lower = line.lowercased()
+            if lower.hasPrefix("proxy-authorization:") {
+                // Never leak proxy credentials to origin servers on direct fallback
+                continue
+            } else if lower.hasPrefix("proxy-connection:") {
+                if !hasExplicitConnection {
+                    let val = line.dropFirst("proxy-connection:".count).trimmingCharacters(in: .whitespaces)
+                    rewrittenLines.append("Connection: \(val)")
+                }
             } else {
                 rewrittenLines.append(line)
             }

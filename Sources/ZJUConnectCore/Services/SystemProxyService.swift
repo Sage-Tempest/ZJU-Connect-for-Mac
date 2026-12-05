@@ -425,25 +425,29 @@ public enum SystemProxyService {
     /// restore a dead proxy like an exited Clash instance).
     public static func isSnapshotProxyAlive(_ snapshot: SystemProxySnapshot) -> Bool {
         for svc in snapshot.services {
-            if svc.httpEnabled && !svc.httpServer.isEmpty && svc.httpPort > 0 {
-                if UpstreamProxyRelay.probeTCPSync(host: svc.httpServer, port: UInt16(svc.httpPort), timeoutMs: 200) {
+            if svc.httpEnabled && !svc.httpServer.isEmpty,
+               let port = UInt16(exactly: svc.httpPort), port > 0 {
+                if UpstreamProxyRelay.probeTCPSync(host: svc.httpServer, port: port, timeoutMs: 200) {
                     return true
                 }
             }
-            if svc.httpsEnabled && !svc.httpsServer.isEmpty && svc.httpsPort > 0 {
-                if UpstreamProxyRelay.probeTCPSync(host: svc.httpsServer, port: UInt16(svc.httpsPort), timeoutMs: 200) {
+            if svc.httpsEnabled && !svc.httpsServer.isEmpty,
+               let port = UInt16(exactly: svc.httpsPort), port > 0 {
+                if UpstreamProxyRelay.probeTCPSync(host: svc.httpsServer, port: port, timeoutMs: 200) {
                     return true
                 }
             }
-            if svc.socksEnabled && !svc.socksServer.isEmpty && svc.socksPort > 0 {
-                if UpstreamProxyRelay.probeTCPSync(host: svc.socksServer, port: UInt16(svc.socksPort), timeoutMs: 200) {
+            if svc.socksEnabled && !svc.socksServer.isEmpty,
+               let port = UInt16(exactly: svc.socksPort), port > 0 {
+                if UpstreamProxyRelay.probeTCPSync(host: svc.socksServer, port: port, timeoutMs: 200) {
                     return true
                 }
             }
             if svc.autoProxyEnabled && !svc.autoProxyURL.isEmpty {
                 if let pacURL = URL(string: svc.autoProxyURL),
                    let host = pacURL.host, !host.isEmpty {
-                    let port = UInt16(pacURL.port ?? (pacURL.scheme?.lowercased() == "https" ? 443 : 80))
+                    let rawPort = pacURL.port ?? (pacURL.scheme?.lowercased() == "https" ? 443 : 80)
+                    guard let port = UInt16(exactly: rawPort), port > 0 else { continue }
                     if !isLocalhost(host) || UpstreamProxyRelay.probeTCPSync(host: host, port: port, timeoutMs: 200) {
                         return true
                     }

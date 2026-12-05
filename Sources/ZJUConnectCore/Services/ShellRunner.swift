@@ -88,6 +88,12 @@ public enum ShellRunner {
                     if process.isRunning {
                         state.markTimedOut()
                         process.terminate()
+                        // Escalate to SIGKILL if a hung child ignores SIGTERM so readGroup.wait() never stalls
+                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+                            if process.isRunning {
+                                kill(process.processIdentifier, SIGKILL)
+                            }
+                        }
                     }
                 }
                 if let timeoutSeconds {
@@ -165,6 +171,8 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     private let wrapperScriptURL: URL
 
     private let lock = NSLock()
+    private let drainLock = NSLock()
+    private let monitorQueue = DispatchQueue(label: "com.zjuconnect.mac.priv-log", qos: .userInitiated)
     private var hostProcess: Process?
     private var stdinWriteFD: Int32 = -1
     private var cmdWriteFD: Int32 = -1
@@ -197,7 +205,7 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
                 NSLocalizedDescriptionKey: "无法创建 IPC 命名管道"
             ])
         }
-        FileManager.default.createFile(atPath: outLogURL.path, contents: nil, attributes: [.posixPermissions: 0o644])
+        FileManager.default.createFile(atPath: outLogURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
     }
 
     public func start(executablePath: String, arguments: [String], privileged: Bool = true) async throws {
@@ -221,6 +229,7 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         APP_SUPPORT=\(ShellRunner.shellQuote(BinaryLocator.appSupportDirectory.path))
 
         echo "$$" > "$STARTED_FILE"
+        rm -f "$0" 2>/dev/null || true
 
         \(quotedCmd) < "$IN_FIFO" >> "$OUT_LOG" 2>&1 &
         CHILD_PID=$!
@@ -323,10 +332,11 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             proc.terminationHandler = { [weak self] finishedProc in
                 errPipe.fileHandleForReading.readabilityHandler = nil
-                guard let self else { return }
 
-                // If host process exited BEFORE runner.sh wrote started.flag, user cancelled auth or launch failed
+                // If host process exited BEFORE runner.sh wrote started.flag, user cancelled auth or launch failed.
+                // Resume continuation BEFORE checking `self` so early deallocation can never leak the continuation.
                 if startGate.tryComplete() {
+                    self?.drainOutLog()
                     let rawErr = startGate.getErr().trimmingCharacters(in: .whitespacesAndNewlines)
                     let msg: String
                     if rawErr.contains("-128") || rawErr.localizedCaseInsensitiveContains("cancel") {
@@ -336,13 +346,15 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
                     } else {
                         msg = "管理员授权失败或进程意外退出（退出码 \(finishedProc.terminationStatus)）"
                     }
-                    self.closeDescriptors()
-                    self.cleanupFiles()
+                    self?.closeDescriptors()
+                    self?.cleanupFiles()
                     continuation.resume(throwing: NSError(domain: "PrivilegedStreamingSession", code: Int(finishedProc.terminationStatus), userInfo: [
                         NSLocalizedDescriptionKey: msg
                     ]))
                     return
                 }
+
+                guard let self else { return }
 
                 // Normal post-start exit: drain log & notify termination cleanly
                 self.handleFinalExit(fallbackStatus: finishedProc.terminationStatus)
@@ -393,10 +405,14 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     }
 
     public func stop(waitForExit: Bool = false) {
-        let (fd, proc): (Int32, Process?) = lock.withLock {
-            if isStopped { return (-1, hostProcess) }
+        let (alreadyStopped, fd, proc): (Bool, Int32, Process?) = lock.withLock {
+            let wasStopped = isStopped
             isStopped = true
-            return (cmdWriteFD, hostProcess)
+            return (wasStopped, wasStopped ? -1 : cmdWriteFD, hostProcess)
+        }
+
+        if alreadyStopped && !waitForExit {
+            return
         }
 
         if fd >= 0 {
@@ -437,7 +453,7 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     }
 
     private func startMonitoring() {
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+        let timer = DispatchSource.makeTimerSource(queue: monitorQueue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(100))
         timer.setEventHandler { [weak self] in
             self?.drainOutLog()
@@ -449,36 +465,46 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     }
 
     private func drainOutLog() {
-        guard let fh = try? FileHandle(forReadingFrom: outLogURL) else { return }
-        defer { try? fh.close() }
-        do {
-            let fileSize = try fh.seekToEnd()
-            if logReadOffset > fileSize {
-                logReadOffset = 0
-            }
-            try fh.seek(toOffset: logReadOffset)
-            let newData = fh.readDataToEndOfFile()
-            if !newData.isEmpty {
-                logReadOffset += UInt64(newData.count)
-                onOutputData?(newData)
-            }
+        let outputChunk: Data? = drainLock.withLock {
+            guard let fh = try? FileHandle(forReadingFrom: outLogURL) else { return nil }
+            defer { try? fh.close() }
+            do {
+                let fileSize = try fh.seekToEnd()
+                if logReadOffset > fileSize {
+                    logReadOffset = 0
+                }
+                try fh.seek(toOffset: logReadOffset)
+                let newData = fh.readDataToEndOfFile()
+                if !newData.isEmpty {
+                    logReadOffset += UInt64(newData.count)
+                }
 
-            // Cap /tmp out.log at 10 MB during multi-day TUN sessions.
-            // Because runner.sh redirects with `>>` (O_APPEND), truncating to 0 when caught up
-            // keeps future root writes seamless at offset 0 without growing /tmp indefinitely.
-            let maxTmpLogBytes: UInt64 = 10 * 1024 * 1024
-            if logReadOffset >= maxTmpLogBytes,
-               let wf = try? FileHandle(forWritingTo: outLogURL) {
-                defer { try? wf.close() }
-                try? wf.truncate(atOffset: 0)
-                logReadOffset = 0
+                // Cap /tmp out.log at 10 MB during multi-day TUN sessions.
+                // Because runner.sh redirects with `>>` (O_APPEND), truncating to 0 when caught up
+                // keeps future root writes seamless at offset 0 without growing /tmp indefinitely.
+                let maxTmpLogBytes: UInt64 = 10 * 1024 * 1024
+                if logReadOffset >= maxTmpLogBytes,
+                   let wf = try? FileHandle(forWritingTo: outLogURL) {
+                    defer { try? wf.close() }
+                    try? wf.truncate(atOffset: 0)
+                    logReadOffset = 0
+                }
+                return newData.isEmpty ? nil : newData
+            } catch {
+                return nil
             }
-        } catch {
-            // Ignore transient seek errors
+        }
+        if let outputChunk {
+            onOutputData?(outputChunk)
         }
     }
 
     private func handleFinalExit(fallbackStatus: Int32) {
+        lock.withLock {
+            monitorTimer?.cancel()
+            monitorTimer = nil
+        }
+
         drainOutLog()
 
         let code: Int32
@@ -490,19 +516,20 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
             code = fallbackStatus
         }
 
-        let shouldNotify: Bool = lock.withLock {
-            if didReportExit { return false }
+        let (shouldNotify, callback): (Bool, (@Sendable (Int32) -> Void)?) = lock.withLock {
+            if didReportExit { return (false, nil) }
             didReportExit = true
-            monitorTimer?.cancel()
-            monitorTimer = nil
             hostProcess = nil
-            return true
+            let cb = onTerminated
+            onOutputData = nil
+            onTerminated = nil
+            return (true, cb)
         }
 
         closeDescriptors()
         cleanupFiles()
         if shouldNotify {
-            onTerminated?(code)
+            callback?(code)
         }
     }
 
@@ -524,10 +551,23 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     }
 
     deinit {
-        stop(waitForExit: false)
-        lock.withLock {
-            monitorTimer?.cancel()
+        // Purely synchronous, non-retaining cleanup — NEVER call stop(waitForExit: false) here,
+        // because scheduling an asyncAfter capturing `self` inside deinit resurrects a dead object.
+        let (fd, timer): (Int32, DispatchSourceTimer?) = lock.withLock {
+            let t = monitorTimer
             monitorTimer = nil
+            let f = isStopped ? -1 : cmdWriteFD
+            isStopped = true
+            return (f, t)
+        }
+        timer?.cancel()
+        if fd >= 0 {
+            let stopBytes = Data("STOP\n".utf8)
+            stopBytes.withUnsafeBytes { rawBuffer in
+                if let baseAddress = rawBuffer.baseAddress {
+                    _ = write(fd, baseAddress, rawBuffer.count)
+                }
+            }
         }
         closeDescriptors()
     }

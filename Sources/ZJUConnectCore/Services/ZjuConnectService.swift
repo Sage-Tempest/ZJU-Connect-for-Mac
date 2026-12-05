@@ -254,8 +254,11 @@ public final class StreamEventParser: @unchecked Sendable {
         }
 
         if currentChunk.contains("Access is denied.")
+            || combinedWindow.contains("Access is denied.")
             || (tunMode && (currentChunk.localizedCaseInsensitiveContains("operation not permitted")
-                            || currentChunk.localizedCaseInsensitiveContains("permission denied"))) {
+                            || currentChunk.localizedCaseInsensitiveContains("permission denied")
+                            || combinedWindow.localizedCaseInsensitiveContains("operation not permitted")
+                            || combinedWindow.localizedCaseInsensitiveContains("permission denied"))) {
             events.append(.accessDenied)
         }
 
@@ -277,6 +280,7 @@ public final class ZjuConnectController: @unchecked Sendable {
     public let sessionID = UUID()
 
     private let lock = NSLock()
+    private let ioQueue = DispatchQueue(label: "com.zjuconnect.mac.zju-connect-io", qos: .userInitiated)
     private var standardProcess: Process?
     private var stdinPipe: Pipe?
     private var privilegedSession: PrivilegedStreamingSession?
@@ -346,7 +350,10 @@ public final class ZjuConnectController: @unchecked Sendable {
                     handle.readabilityHandler = nil
                     return
                 }
-                self?.handleStreamData(data, isStdErr: false)
+                guard let controller = self else { return }
+                controller.ioQueue.async {
+                    controller.handleStreamData(data, isStdErr: false)
+                }
             }
 
             errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -355,34 +362,66 @@ public final class ZjuConnectController: @unchecked Sendable {
                     handle.readabilityHandler = nil
                     return
                 }
-                self?.handleStreamData(data, isStdErr: true)
+                guard let controller = self else { return }
+                controller.ioQueue.async {
+                    controller.handleStreamData(data, isStdErr: true)
+                }
             }
 
             process.terminationHandler = { [weak self] proc in
                 outPipe.fileHandleForReading.readabilityHandler = nil
                 errPipe.fileHandleForReading.readabilityHandler = nil
-                // Drain any final buffered pipe bytes (e.g. "Login FAILED" printed right before exit)
-                // before emitting .finished so macOS pipe scheduling never drops tail errors.
-                let tailOut = outPipe.fileHandleForReading.readDataToEndOfFile()
-                if !tailOut.isEmpty {
-                    self?.handleStreamData(tailOut, isStdErr: false)
+                let status = proc.terminationStatus
+                guard let controller = self else {
+                    try? outPipe.fileHandleForReading.close()
+                    try? errPipe.fileHandleForReading.close()
+                    try? inPipe.fileHandleForWriting.close()
+                    return
                 }
-                let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
-                if !tailErr.isEmpty {
-                    self?.handleStreamData(tailErr, isStdErr: true)
+                controller.ioQueue.async {
+                    // Drain any final buffered pipe bytes (e.g. "Login FAILED" printed right before exit)
+                    // strictly AFTER any queued readabilityHandler chunks, then close FDs cleanly.
+                    let tailOut = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    if !tailOut.isEmpty {
+                        controller.handleStreamData(tailOut, isStdErr: false)
+                    }
+                    let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    if !tailErr.isEmpty {
+                        controller.handleStreamData(tailErr, isStdErr: true)
+                    }
+                    try? outPipe.fileHandleForReading.close()
+                    try? errPipe.fileHandleForReading.close()
+                    try? inPipe.fileHandleForWriting.close()
+                    controller.lock.withLock {
+                        if controller.standardProcess === proc {
+                            controller.standardProcess = nil
+                            controller.stdinPipe = nil
+                        }
+                    }
+                    controller.onEvent?(sid, .finished(status))
                 }
-                self?.lock.withLock {
-                    self?.standardProcess = nil
-                    self?.stdinPipe = nil
-                }
-                self?.onEvent?(sid, .finished(proc.terminationStatus))
             }
-
-            try process.run()
 
             lock.withLock {
                 self.standardProcess = process
                 self.stdinPipe = inPipe
+            }
+
+            do {
+                try process.run()
+            } catch {
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                try? outPipe.fileHandleForReading.close()
+                try? errPipe.fileHandleForReading.close()
+                try? inPipe.fileHandleForWriting.close()
+                lock.withLock {
+                    if self.standardProcess === process {
+                        self.standardProcess = nil
+                        self.stdinPipe = nil
+                    }
+                }
+                throw error
             }
         }
     }

@@ -26,14 +26,24 @@ verify_sha256() {
   fi
 }
 
+TMP_FILES=()
+cleanup_tmp() {
+  for f in "${TMP_FILES[@]}"; do
+    rm -rf "$f"
+  done
+}
+trap cleanup_tmp EXIT
+
 if [[ ! -x "$BIN_DIR/zju-connect" ]] || ! verify_sha256 "$BIN_DIR/zju-connect" "$ZJU_CONNECT_SHA256" 2>/dev/null; then
   echo "==> Downloading zju-connect ${ZJU_CONNECT_VERSION} (darwin-arm64)..."
   TMP_ZIP="$(mktemp /tmp/zju-connect-XXXXXX.zip)"
+  TMP_DIR="$(mktemp -d /tmp/zju-connect-extract-XXXXXX)"
+  TMP_FILES+=("$TMP_ZIP" "$TMP_DIR")
   curl -fsSL "$ZJU_CONNECT_URL" -o "$TMP_ZIP"
-  unzip -o "$TMP_ZIP" -d "$BIN_DIR/" >/dev/null
-  rm -f "$TMP_ZIP"
+  unzip -o "$TMP_ZIP" -d "$TMP_DIR/" >/dev/null
+  verify_sha256 "$TMP_DIR/zju-connect" "$ZJU_CONNECT_SHA256"
+  mv -f "$TMP_DIR/zju-connect" "$BIN_DIR/zju-connect"
   chmod +x "$BIN_DIR/zju-connect"
-  verify_sha256 "$BIN_DIR/zju-connect" "$ZJU_CONNECT_SHA256"
   echo "    Verified zju-connect OK"
 else
   echo "==> zju-connect already present and verified"
@@ -41,9 +51,12 @@ fi
 
 if [[ ! -x "$BIN_DIR/weblogin" ]] || ! verify_sha256 "$BIN_DIR/weblogin" "$WEBLOGIN_SHA256" 2>/dev/null; then
   echo "==> Downloading zju-web-login ${WEBLOGIN_VERSION} (macOS-arm64)..."
-  curl -fsSL "$WEBLOGIN_URL" -o "$BIN_DIR/weblogin"
+  TMP_BIN="$(mktemp /tmp/weblogin-XXXXXX)"
+  TMP_FILES+=("$TMP_BIN")
+  curl -fsSL "$WEBLOGIN_URL" -o "$TMP_BIN"
+  verify_sha256 "$TMP_BIN" "$WEBLOGIN_SHA256"
+  mv -f "$TMP_BIN" "$BIN_DIR/weblogin"
   chmod +x "$BIN_DIR/weblogin"
-  verify_sha256 "$BIN_DIR/weblogin" "$WEBLOGIN_SHA256"
   echo "    Verified weblogin OK"
 else
   echo "==> weblogin already present and verified"

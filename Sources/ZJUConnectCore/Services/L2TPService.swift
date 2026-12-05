@@ -156,6 +156,7 @@ public enum L2TPService {
         let safeFileName = vpnName.replacingOccurrences(of: "/", with: "_")
         let profileURL = BinaryLocator.appSupportDirectory.appendingPathComponent("\(safeFileName).mobileconfig")
         try xml.write(to: profileURL, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: profileURL.path)
         return profileURL
     }
 

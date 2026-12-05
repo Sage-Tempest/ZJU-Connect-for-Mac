@@ -58,6 +58,20 @@ public final class LogManager: ObservableObject {
         entries.map(\.text).joined(separator: "\n")
     }
 
+    /// Redacts macOS user home directory names and accidental CLI password arguments before storing/exporting logs.
+    public static func sanitize(_ line: String) -> String {
+        var result = line
+        let homePath = NSHomeDirectory()
+        if !homePath.isEmpty && result.contains(homePath) {
+            result = result.replacingOccurrences(of: homePath, with: "~")
+        }
+        if let regex = try? NSRegularExpression(pattern: #"(--password|-passwd|-p)\s+('[^']*'|"[^"]*"|\S+)"#) {
+            let range = NSRange(result.startIndex..., in: result)
+            result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "$1 [REDACTED]")
+        }
+        return result
+    }
+
     public func append(_ message: String, showTimestamp: Bool = true) {
         let normalized = message.replacingOccurrences(of: "\r\n", with: "\n")
             .trimmingCharacters(in: .newlines)
@@ -65,11 +79,12 @@ public final class LogManager: ObservableObject {
 
         let lines = normalized.components(separatedBy: "\n")
         for rawLine in lines {
+            let sanitized = Self.sanitize(rawLine)
             let safeLine: String
-            if rawLine.count > maxLineLength {
-                safeLine = String(rawLine.prefix(maxLineLength)) + "... [truncated]"
+            if sanitized.count > maxLineLength {
+                safeLine = String(sanitized.prefix(maxLineLength)) + "... [truncated]"
             } else {
-                safeLine = rawLine
+                safeLine = sanitized
             }
 
             let formatted: String
@@ -127,7 +142,7 @@ public final class LogManager: ObservableObject {
     }
 
     private func openNewLogFile(at url: URL) {
-        FileManager.default.createFile(atPath: url.path, contents: nil)
+        FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
         self.fileHandle = try? FileHandle(forWritingTo: url)
         _ = try? self.fileHandle?.seekToEnd()
         self.currentFileBytes = 0

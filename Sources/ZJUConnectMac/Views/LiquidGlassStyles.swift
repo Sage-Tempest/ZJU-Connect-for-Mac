@@ -15,6 +15,9 @@ public enum AppDesign {
     public static let dangerRed = Color(red: 0.84, green: 0.24, blue: 0.24)
     public static let proxyViolet = Color(red: 0.46, green: 0.34, blue: 0.84)
 
+    /// Adaptive code-block fill legible in both Light and Dark Mode
+    public static let codeBlockBackground = Color.primary.opacity(0.06)
+
     public static var brandGradient: LinearGradient {
         LinearGradient(
             colors: [brandDeepBlue, brandBrightBlue],
@@ -203,7 +206,16 @@ public struct LiquidGlassCardModifier: ViewModifier {
     }
 }
 
+/// Unified subtle hairline divider across all cards & panels
+public struct SubtleDivider: View {
+    public init() {}
+    public var body: some View {
+        Divider().opacity(0.30)
+    }
+}
+
 public struct LiquidGlassCapsuleModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     let tintColor: Color?
     let interactive: Bool
 
@@ -236,7 +248,10 @@ public struct LiquidGlassCapsuleModifier: ViewModifier {
                             }
                         }
                         .overlay {
-                            Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 0.9)
+                            Capsule().strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.10),
+                                lineWidth: 0.9
+                            )
                         }
                 }
         }
@@ -249,6 +264,7 @@ public struct LiquidGlassCapsuleModifier: ViewModifier {
 /// Uses Apple Liquid Glass for the resting capsule and crisp ZJU Sapphire highlight when active.
 public struct UniformDockButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     let isActive: Bool
     let accent: Color
 
@@ -258,6 +274,7 @@ public struct UniformDockButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && isEnabled
         configuration.label
             .font(AppTypography.buttonLabel)
             .foregroundStyle(isActive ? Color.white : Color.primary)
@@ -275,18 +292,19 @@ public struct UniformDockButtonStyle: ButtonStyle {
                         )
                         .overlay {
                             Capsule()
-                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.85)
                         }
-                        .shadow(color: accent.opacity(0.28), radius: 5, x: 0, y: 2)
+                        .shadow(color: isEnabled ? accent.opacity(0.26) : .clear, radius: 5, x: 0, y: 2)
                 } else {
                     dockRestingBackground
                 }
             }
             .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .animation(AppMotion.quickFeedback, value: configuration.isPressed)
+            .scaleEffect(pressed ? 0.97 : 1.0)
+            .opacity(!isEnabled ? 0.48 : (pressed ? 0.88 : 1.0))
+            .animation(AppMotion.quickFeedback, value: pressed)
             .animation(AppMotion.quickFeedback, value: isActive)
+            .animation(AppMotion.quickFeedback, value: isEnabled)
     }
 
     @ViewBuilder
@@ -296,11 +314,11 @@ public struct UniformDockButtonStyle: ButtonStyle {
                 .glassEffect(.regular.interactive(), in: Capsule())
         } else {
             Capsule()
-                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color(nsColor: .controlBackgroundColor).opacity(0.92))
                 .overlay {
                     Capsule()
                         .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10),
+                            colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.11),
                             lineWidth: 0.85
                         )
                 }
@@ -308,9 +326,10 @@ public struct UniformDockButtonStyle: ButtonStyle {
     }
 }
 
-/// Compact uniform pill button for toolbars (e.g. Log drawer header): identical height regardless of active state.
+/// Compact uniform pill button for toolbars & inline actions: matches `UniformActionButtonStyle(size: .small)` metrics.
 public struct UniformCompactPillButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     let isActive: Bool
     let accent: Color
 
@@ -320,27 +339,36 @@ public struct UniformCompactPillButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && isEnabled
         configuration.label
             .font(AppTypography.captionMedium)
             .foregroundStyle(isActive ? Color.white : Color.primary)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
+            .padding(.horizontal, 11)
+            .frame(height: 28)
             .background {
                 if isActive {
                     Capsule()
-                        .fill(accent)
+                        .fill(
+                            LinearGradient(
+                                colors: [accent, accent.opacity(0.88)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
                         .overlay {
-                            Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.7)
+                            Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.85)
                         }
+                        .shadow(color: isEnabled ? accent.opacity(0.24) : .clear, radius: 4, x: 0, y: 1.5)
                 } else {
                     compactRestingBackground
                 }
             }
             .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .opacity(configuration.isPressed ? 0.86 : 1.0)
-            .animation(AppMotion.quickFeedback, value: configuration.isPressed)
+            .scaleEffect(pressed ? 0.97 : 1.0)
+            .opacity(!isEnabled ? 0.48 : (pressed ? 0.88 : 1.0))
+            .animation(AppMotion.quickFeedback, value: pressed)
             .animation(AppMotion.quickFeedback, value: isActive)
+            .animation(AppMotion.quickFeedback, value: isEnabled)
     }
 
     @ViewBuilder
@@ -350,12 +378,12 @@ public struct UniformCompactPillButtonStyle: ButtonStyle {
                 .glassEffect(.regular.interactive(), in: Capsule())
         } else {
             Capsule()
-                .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color(nsColor: .controlBackgroundColor).opacity(0.92))
                 .overlay {
                     Capsule()
                         .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10),
-                            lineWidth: 0.8
+                            colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.11),
+                            lineWidth: 0.85
                         )
                 }
         }

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="ZJU Connect for Mac"
 EXEC_NAME="ZJUConnectMac"
-VERSION="0.2.18-dev"
+VERSION="0.2.19-dev"
 BUNDLE_ID="com.zjuconnect.mac"
 
 DIST_DIR="$ROOT_DIR/dist"
@@ -32,6 +32,10 @@ echo "==> [2/6] Generating macOS AppIcon.icns..."
 ICON_WORK="$DIST_DIR/AppIcon.iconset"
 ICON_PNG="$DIST_DIR/AppIcon-1024.png"
 ICON_ICNS="$DIST_DIR/AppIcon.icns"
+cleanup_build_temps() {
+  rm -rf "$DMG_STAGING" "$ICON_WORK" "$ICON_PNG" "$ICON_ICNS"
+}
+trap cleanup_build_temps EXIT
 rm -rf "$ICON_WORK" "$ICON_PNG" "$ICON_ICNS"
 mkdir -p "$ICON_WORK"
 

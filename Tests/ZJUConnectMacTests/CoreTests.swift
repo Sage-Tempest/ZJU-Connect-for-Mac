@@ -867,4 +867,50 @@ struct CoreTests {
         let restored = try String(contentsOf: target, encoding: .utf8)
         #expect(restored == "{\"device\":\"ok\"}")
     }
+
+    @Test("LogManager redacts home directory paths and CLI password arguments")
+    @MainActor
+    func logSanitizationRedactsSecretsAndHomePaths() {
+        let home = NSHomeDirectory()
+        let raw = "Opening \(home)/Library/Application Support/ZJUConnectMac/ZJUVPN.mobileconfig with --password 'super_secret' and -p mypass123"
+        let clean = LogManager.sanitize(raw)
+        #expect(!clean.contains(home))
+        #expect(clean.contains("~/Library/Application Support/ZJUConnectMac/ZJUVPN.mobileconfig"))
+        #expect(!clean.contains("super_secret"))
+        #expect(!clean.contains("mypass123"))
+        #expect(clean.contains("--password [REDACTED]"))
+        #expect(clean.contains("-p [REDACTED]"))
+    }
+
+    @Test("UpstreamProxyRelay strips Proxy-Authorization and SystemProxyService guards invalid ports")
+    func proxySecurityAndInvalidPortSafety() throws {
+        let req = "GET http://example.com/path HTTP/1.1\r\nHost: example.com\r\nProxy-Authorization: Basic dXNlcjpwYXNz\r\nConnection: keep-alive\r\nProxy-Connection: keep-alive\r\n\r\n"
+        let parsed = try #require(UpstreamProxyRelay.parseHTTPProxyRequest(Data(req.utf8)))
+        let forwarded = try #require(String(data: parsed.directForwardData, encoding: .utf8))
+        #expect(!forwarded.contains("Proxy-Authorization"))
+        #expect(!forwarded.contains("dXNlcjpwYXNz"))
+        #expect(!forwarded.contains("Proxy-Connection"))
+        // Should not duplicate Connection header when one was already present
+        #expect(forwarded.components(separatedBy: "Connection:").count == 2)
+
+        // Malformed out-of-range ports in backup snapshot must never trap UInt16 conversion
+        let badSnapshot = SystemProxySnapshot(
+            services: [
+                ServiceProxyState(
+                    serviceName: "Wi-Fi",
+                    httpEnabled: true,
+                    httpServer: "127.0.0.1",
+                    httpPort: 99999,
+                    httpsEnabled: true,
+                    httpsServer: "127.0.0.1",
+                    httpsPort: -5,
+                    socksEnabled: true,
+                    socksServer: "127.0.0.1",
+                    socksPort: 70000,
+                    bypassDomains: []
+                )
+            ]
+        )
+        #expect(SystemProxyService.isSnapshotProxyAlive(badSnapshot) == false)
+    }
 }

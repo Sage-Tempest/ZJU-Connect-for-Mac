@@ -5,6 +5,11 @@ import ZJUConnectCore
 @MainActor
 private final class CodeInputModel: ObservableObject {
     @Published var code: String = ""
+    let decodedImage: NSImage?
+
+    init(imageData: Data? = nil) {
+        self.decodedImage = imageData.flatMap { NSImage(data: $0) }
+    }
 }
 
 @MainActor
@@ -62,20 +67,16 @@ public struct SMSCodeSheet: View {
                         onCancel()
                     } label: {
                         Text("取消")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassButton()
-                    .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
 
                     Button {
                         submitIfValid()
                     } label: {
                         Text("确定")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .controlSize(.regular)
                     .disabled(model.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .keyboardShortcut(.defaultAction)
                 }
@@ -93,11 +94,16 @@ public struct SMSCodeSheet: View {
 }
 
 public struct RandCodeSheet: View {
-    let imageData: Data
     let onSubmit: (String) -> Void
     let onCancel: () -> Void
 
-    @StateObject private var model = CodeInputModel()
+    @StateObject private var model: CodeInputModel
+
+    public init(imageData: Data, onSubmit: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        _model = StateObject(wrappedValue: CodeInputModel(imageData: imageData))
+    }
 
     public var body: some View {
         ZStack {
@@ -110,7 +116,7 @@ public struct RandCodeSheet: View {
                     subtitle: "请输入下方图片中显示的字符"
                 )
 
-                if let nsImage = NSImage(data: imageData) {
+                if let nsImage = model.decodedImage {
                     Image(nsImage: nsImage)
                         .resizable()
                         .interpolation(.high)
@@ -138,20 +144,16 @@ public struct RandCodeSheet: View {
                         onCancel()
                     } label: {
                         Text("取消")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassButton()
-                    .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
 
                     Button {
                         submitIfValid()
                     } label: {
                         Text("确定")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .controlSize(.regular)
                     .disabled(model.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .keyboardShortcut(.defaultAction)
                 }
@@ -232,7 +234,7 @@ public struct GraphCaptchaSheet: View {
                     ForEach(Array(model.displayPoints.enumerated()), id: \.offset) { idx, pt in
                         ZStack {
                             Circle()
-                                .fill(Color.red)
+                                .fill(AppDesign.dangerRed)
                                 .frame(width: 20, height: 20)
                             Circle()
                                 .stroke(Color.white, lineWidth: 1.5)
@@ -246,14 +248,13 @@ public struct GraphCaptchaSheet: View {
                     }
                 }
                 .frame(width: displaySize.width, height: displaySize.height)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
-                )
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(6)
+                .adaptiveSurfaceCard(cornerRadius: 12)
             } else {
                 Text("无法解码图形验证码图片")
-                    .foregroundStyle(.red)
+                    .font(AppTypography.body)
+                    .foregroundStyle(AppDesign.dangerRed)
             }
 
             HStack(spacing: 8) {
@@ -264,10 +265,8 @@ public struct GraphCaptchaSheet: View {
                     }
                 } label: {
                     Label("重置", systemImage: "arrow.counterclockwise")
-                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
-                .controlSize(.regular)
                 .disabled(model.displayPoints.isEmpty)
 
                 Button {
@@ -279,10 +278,8 @@ public struct GraphCaptchaSheet: View {
                     }
                 } label: {
                     Label("撤销", systemImage: "arrow.uturn.backward")
-                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
-                .controlSize(.regular)
                 .disabled(model.displayPoints.isEmpty)
 
                 Spacer()
@@ -291,10 +288,8 @@ public struct GraphCaptchaSheet: View {
                     onCancel()
                 } label: {
                     Text("取消")
-                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
-                .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
 
                 Button {
@@ -306,10 +301,8 @@ public struct GraphCaptchaSheet: View {
                     onSubmit(json)
                 } label: {
                     Text("确定")
-                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                .controlSize(.regular)
                 .disabled(model.origPoints.isEmpty)
                 .keyboardShortcut(.defaultAction)
             }

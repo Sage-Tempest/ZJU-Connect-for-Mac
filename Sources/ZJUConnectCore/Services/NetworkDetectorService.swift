@@ -67,7 +67,9 @@ public enum NetworkDetectorService {
         }
 
         // 3. Detect Wi-Fi SSID (ZJUWLAN / ZJUWLAN-Secure)
-        let ssid = await detectCurrentWiFiSSID()
+        // 3. Detect Wi-Fi SSID (ZJUWLAN / ZJUWLAN-Secure) & fetch hardware ports once
+        let ports = await NetworkInterfaceService.listHardwarePorts()
+        let ssid = await detectCurrentWiFiSSID(ports: ports)
         if let ssid, ssid.contains("ZJUWLAN") {
             if ssid.contains("ZJUWLAN-Secure") {
                 result.isZjuWlanSecure = true
@@ -80,7 +82,6 @@ public enum NetworkDetectorService {
         // 4. Detect ZJU Wired LAN (any active wired Ethernet / USB-C dock en* interface with 10.* IP and 10.* router).
         // On Apple Silicon macOS, USB-C hubs (e.g. Lenovo/Belkin/CalDigit) may appear in `-listnetworkserviceorder`
         // and `getifaddrs` even when omitted or branded generically in `-listallhardwareports`.
-        let ports = await NetworkInterfaceService.listHardwarePorts()
         let ipMap = NetworkInterfaceService.activeIPv4Map()
         let serviceMap = await mapDevicesToNetworkServices()
 
@@ -132,13 +133,12 @@ public enum NetworkDetectorService {
         return result
     }
 
-    private static func detectCurrentWiFiSSID() async -> String? {
+    private static func detectCurrentWiFiSSID(ports: [HardwarePortInfo]) async -> String? {
         if let ssid = CWWiFiClient.shared().interface()?.ssid(), !ssid.isEmpty {
             return ssid
         }
 
         // Fallback via ipconfig getsummary on Wi-Fi device
-        let ports = await NetworkInterfaceService.listHardwarePorts()
         if let wifiPort = ports.first(where: { $0.isWiFi }) {
             let summary = await ShellRunner.run(
                 executablePath: "/usr/sbin/ipconfig",

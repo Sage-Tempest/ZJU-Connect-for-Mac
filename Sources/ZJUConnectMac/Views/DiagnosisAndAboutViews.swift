@@ -7,6 +7,7 @@ import ZJUConnectCore
 public struct DiagnosisSheet: View {
     @ObservedObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    private static let ciContext = CIContext()
 
     public var body: some View {
         ZStack {
@@ -30,7 +31,7 @@ public struct DiagnosisSheet: View {
                         VStack(spacing: 12) {
                             ProgressView("正在检测 DNS、校园网、有线/无线接口与互联网连通性...")
                                 .font(AppTypography.body)
-                                .frame(maxWidth: .infinity, minHeight: 224)
+                                .frame(maxWidth: .infinity, minHeight: 244)
                         }
                         .transition(.opacity)
                     } else {
@@ -74,6 +75,7 @@ public struct DiagnosisSheet: View {
                         .transition(AppMotion.subtleRise)
                     }
                 }
+                .frame(minHeight: 244)
                 .animation(AppMotion.contentFade, value: appState.isRunningDiagnosis)
 
                 HStack {
@@ -81,10 +83,8 @@ public struct DiagnosisSheet: View {
                         Task { await appState.runNetworkDiagnosis() }
                     } label: {
                         Label("重新检测", systemImage: "arrow.clockwise")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassButton()
-                    .controlSize(.regular)
                     .disabled(appState.isRunningDiagnosis)
 
                     Spacer()
@@ -93,10 +93,8 @@ public struct DiagnosisSheet: View {
                         dismiss()
                     } label: {
                         Text("关闭")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .controlSize(.regular)
                     .keyboardShortcut(.defaultAction)
                 }
             }
@@ -125,14 +123,13 @@ public struct DiagnosisSheet: View {
     }
 
     private func generateQRCode(from string: String) -> NSImage? {
-        let context = CIContext()
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
         filter.correctionLevel = "M"
 
         guard let outputImage = filter.outputImage else { return nil }
         let scaled = outputImage.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        guard let cgImage = Self.ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: 170, height: 170))
     }
 }
@@ -202,13 +199,13 @@ public struct AboutSheet: View {
                         desc: "原作者 Myth · LGPL-3.0",
                         url: "https://github.com/Mythologyli/ZJU-Connect-for-Windows"
                     )
-                    Divider().opacity(0.35)
+                    SubtleDivider()
                     creditItem(
                         name: "zju-connect v1.3.1 (darwin-arm64)",
                         desc: "ZJU RVPN 核心程序（基于 lyc8503/EasierConnect）· AGPL-3.0",
                         url: "https://github.com/Mythologyli/zju-connect"
                     )
-                    Divider().opacity(0.35)
+                    SubtleDivider()
                     creditItem(
                         name: "zju-web-login v1.0.3 (macOS-arm64)",
                         desc: "ZJU 网页认证登录工具（原作者 Azuk 443 / Myth）· MIT",
@@ -229,10 +226,8 @@ public struct AboutSheet: View {
                         dismiss()
                     } label: {
                         Text("关闭")
-                            .font(AppTypography.buttonLabel)
                     }
                     .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .controlSize(.regular)
                     .keyboardShortcut(.defaultAction)
                 }
             }
@@ -282,6 +277,8 @@ private final class GuideTopicModel: ObservableObject {
     @Published var movingForward: Bool = true
     @Published var copiedTempSshToast: Bool = false
     @Published var copiedSshToast: Bool = false
+    private var tempSshToastTask: Task<Void, Never>?
+    private var sshToastTask: Task<Void, Never>?
 
     func select(_ next: GuideTopic) {
         let all = GuideTopic.allCases
@@ -290,6 +287,26 @@ private final class GuideTopicModel: ObservableObject {
         guard oldIdx != newIdx else { return }
         movingForward = newIdx > oldIdx
         topic = next
+    }
+
+    func showTempSshCopied() {
+        tempSshToastTask?.cancel()
+        withAnimation(AppMotion.quickFeedback) { copiedTempSshToast = true }
+        tempSshToastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(AppMotion.quickFeedback) { self?.copiedTempSshToast = false }
+        }
+    }
+
+    func showSshConfigCopied() {
+        sshToastTask?.cancel()
+        withAnimation(AppMotion.quickFeedback) { copiedSshToast = true }
+        sshToastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(AppMotion.quickFeedback) { self?.copiedSshToast = false }
+        }
     }
 }
 
@@ -433,13 +450,14 @@ public struct GuideSheet: View {
             HStack {
                 Button {
                     dismiss()
-                    appState.presentSettings()
+                    // Defer to next runloop turn so macOS SwiftUI finishes dismissing Guide before presenting Settings
+                    DispatchQueue.main.async {
+                        appState.presentSettings()
+                    }
                 } label: {
                     Label("前往设置", systemImage: "gearshape")
-                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassButton()
-                .controlSize(.regular)
 
                 Spacer()
 
@@ -447,10 +465,8 @@ public struct GuideSheet: View {
                     dismiss()
                 } label: {
                     Text("我知道了")
-                        .font(AppTypography.buttonLabel)
                 }
                 .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                .controlSize(.regular)
                 .keyboardShortcut(.defaultAction)
             }
             }
@@ -512,14 +528,7 @@ public struct GuideSheet: View {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(sshCmd, forType: .string)
-                        withAnimation(AppMotion.quickFeedback) {
-                            model.copiedTempSshToast = true
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                            withAnimation(AppMotion.quickFeedback) {
-                                model.copiedTempSshToast = false
-                            }
-                        }
+                        model.showTempSshCopied()
                     } label: {
                         Label(
                             model.copiedTempSshToast ? "已复制命令" : "复制临时命令",
@@ -545,7 +554,7 @@ public struct GuideSheet: View {
                     .textSelection(.enabled)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(AppDesign.codeBlockBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             Spacer(minLength: 0)
         }
@@ -580,14 +589,7 @@ public struct GuideSheet: View {
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(snippet, forType: .string)
-                        withAnimation(AppMotion.quickFeedback) {
-                            model.copiedSshToast = true
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                            withAnimation(AppMotion.quickFeedback) {
-                                model.copiedSshToast = false
-                            }
-                        }
+                        model.showSshConfigCopied()
                     } label: {
                         Label(
                             model.copiedSshToast ? "已复制示例" : "复制配置示例",
@@ -613,7 +615,7 @@ public struct GuideSheet: View {
                     .textSelection(.enabled)
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(AppDesign.codeBlockBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             Spacer(minLength: 0)
         }
