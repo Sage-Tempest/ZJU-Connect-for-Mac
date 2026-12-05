@@ -36,8 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private let expandedMinSize = NSSize(width: 780, height: 539)
     private let expandedMaxSize = NSSize(width: 1440, height: 960)
+    private let minLogDrawerWidth: CGFloat = 360
 
-    private var lastExpandedWidth: CGFloat = 900
+    private var lastDrawerWidth: CGFloat = 476
     private var shouldStartMinimized = false
     private var isQuitting = false
     private var isSecondaryInstance = false
@@ -143,13 +144,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.mainWindow = window
     }
 
+    private func leftColumnWidth(forContentHeight height: CGFloat) -> CGFloat {
+        let clampedH = min(compactMaxSize.height, max(compactMinSize.height, height))
+        return (baseCompactSize.width * (clampedH / baseCompactSize.height)).rounded()
+    }
+
     private func applyWindowConstraints(expanded: Bool, window: NSWindow) {
         window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
         window.standardWindowButton(.zoomButton)?.isEnabled = false
 
         if expanded {
+            let currentH = window.contentRect(forFrameRect: window.frame).size.height
+            let minW = max(expandedMinSize.width, leftColumnWidth(forContentHeight: currentH) + 1 + minLogDrawerWidth)
             window.contentResizeIncrements = NSSize(width: 1, height: 1)
-            window.contentMinSize = expandedMinSize
+            window.contentMinSize = NSSize(width: minW, height: expandedMinSize.height)
             window.contentMaxSize = expandedMaxSize
         } else {
             window.contentMinSize = compactMinSize
@@ -176,15 +184,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentMaxSize = expandedMaxSize
             appState.showLogDrawer = true
 
-            // Strictly preserve current vertical height so drawer expansion is a seamless horizontal slide!
-            var targetContentW = min(expandedMaxSize.width, max(expandedMinSize.width, lastExpandedWidth))
+            // Strictly preserve current vertical height so drawer expansion is a seamless horizontal slide
+            // while keeping the left control panel 1:1 pixel-identical to compact mode!
             let targetContentH = min(expandedMaxSize.height, max(expandedMinSize.height, currentContentSize.height))
+            let leftW = leftColumnWidth(forContentHeight: targetContentH)
+            let minExpandedW = max(expandedMinSize.width, leftW + 1 + minLogDrawerWidth)
+            let desiredDrawerW = max(minLogDrawerWidth, lastDrawerWidth)
+            var targetContentW = min(expandedMaxSize.width, max(minExpandedW, leftW + 1 + desiredDrawerW))
             var targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetContentW, height: targetContentH)))
 
             var originX = currentFrame.origin.x
             if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
                 if targetFrame.width > visible.width - 24 {
-                    targetContentW = max(expandedMinSize.width, visible.width - 24)
+                    targetContentW = max(minExpandedW, visible.width - 24)
                     targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetContentW, height: targetContentH)))
                 }
                 let overflowRight = (originX + targetFrame.width) - (visible.maxX - 12)
@@ -207,8 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             })
         } else {
-            if currentContentSize.width >= expandedMinSize.width {
-                lastExpandedWidth = currentContentSize.width
+            let currentLeftW = leftColumnWidth(forContentHeight: currentContentSize.height)
+            let currentDrawerW = currentContentSize.width - currentLeftW - 1
+            if currentDrawerW >= minLogDrawerWidth {
+                lastDrawerWidth = currentDrawerW
             }
 
             // Strictly preserve current vertical height (within compact bounds) and match exact 53:77 width!
@@ -239,6 +253,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             })
         }
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard appState.showLogDrawer, !isAnimatingDrawer else { return frameSize }
+        let proposedContent = sender.contentRect(forFrameRect: NSRect(origin: .zero, size: frameSize)).size
+        let minContentW = max(expandedMinSize.width, leftColumnWidth(forContentHeight: proposedContent.height) + 1 + minLogDrawerWidth)
+        if proposedContent.width < minContentW {
+            let clampedFrame = sender.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: minContentW, height: proposedContent.height)))
+            return clampedFrame.size
+        }
+        return frameSize
     }
 
     func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {

@@ -66,27 +66,22 @@ public struct MainView: View {
 
             GeometryReader { geo in
                 if appState.showLogDrawer {
-                    // Seamless horizontal-only drawer slide:
-                    // Left control panel stays pixel-locked at 424pt (or proportional 53:77 width when height < 616)
-                    // throughout the entire open/close animation while the log drawer glides cleanly out/in.
+                    // Seamless 0-pixel-jump horizontal drawer slide across ALL heights (539..847+):
+                    // Left control panel keeps the EXACT same proportional scale & layout as compact mode,
+                    // while the right log drawer (including the live network & proxy overview) glides out cleanly.
                     let baseW: CGFloat = 424
                     let baseH: CGFloat = 616
-                    let transitionScale = min(1.0, geo.size.height / baseH)
-                    let leftColumnWidth: CGFloat = transitionScale < 0.999
-                        ? (baseW * transitionScale).rounded()
-                        : baseW
+                    let minCompactScale: CGFloat = 539.0 / 616.0
+                    let maxCompactScale: CGFloat = 847.0 / 616.0
+                    let leftScale = min(maxCompactScale, max(minCompactScale, geo.size.height / baseH))
+                    let leftColumnWidth = (baseW * leftScale).rounded()
                     let remainingWidth = max(0, geo.size.width - leftColumnWidth - 1)
 
                     HStack(spacing: 0) {
-                        if transitionScale < 0.999 {
-                            controlSurface(showTallOverview: false, topSafePadding: 28)
-                                .frame(width: baseW, height: baseH)
-                                .scaleEffect(transitionScale, anchor: .topLeading)
-                                .frame(width: leftColumnWidth, height: geo.size.height, alignment: .topLeading)
-                        } else {
-                            controlSurface(showTallOverview: geo.size.height >= 740, topSafePadding: 28)
-                                .frame(width: leftColumnWidth, height: geo.size.height)
-                        }
+                        controlSurface(topSafePadding: 28)
+                            .frame(width: baseW, height: baseH)
+                            .scaleEffect(leftScale, anchor: .center)
+                            .frame(width: leftColumnWidth, height: geo.size.height, alignment: .center)
 
                         if remainingWidth > 12 {
                             SubtleDivider()
@@ -94,10 +89,11 @@ public struct MainView: View {
 
                             LogDrawerView(
                                 logManager: appState.logManager,
+                                overview: logOverviewSnapshot,
                                 onExport: { appState.exportLogs() },
                                 onClose: { appState.setLogDrawer(false) }
                             )
-                            .frame(width: max(355, remainingWidth), height: geo.size.height)
+                            .frame(width: max(360, remainingWidth), height: geo.size.height)
                             .frame(width: remainingWidth, height: geo.size.height, alignment: .leading)
                             .clipped()
                         }
@@ -110,7 +106,7 @@ public struct MainView: View {
                     let baseH: CGFloat = 616
                     let scale = min(geo.size.width / baseW, geo.size.height / baseH)
 
-                    controlSurface(showTallOverview: false, topSafePadding: 28)
+                    controlSurface(topSafePadding: 28)
                         .frame(width: baseW, height: baseH)
                         .scaleEffect(scale, anchor: .center)
                         .frame(width: geo.size.width, height: geo.size.height)
@@ -218,7 +214,7 @@ public struct MainView: View {
 
     // MARK: - Compact Liquid Glass Control Surface
 
-    private func controlSurface(showTallOverview: Bool, topSafePadding: CGFloat) -> some View {
+    private func controlSurface(topSafePadding: CGFloat) -> some View {
         VStack(spacing: 14) {
             // Top Brand & Glass Toolbar (always aligned on the exact same top baseline as LogDrawerView)
             HStack(spacing: 10) {
@@ -398,12 +394,6 @@ public struct MainView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .adaptiveSurfaceCard(cornerRadius: 16)
 
-            // Purposeful Live Network & Proxy Overview Card shown when window is tall (Half-Screen / Full-Screen)
-            if showTallOverview {
-                liveOverviewCard
-                    .transition(AppMotion.subtleRise)
-            }
-
             Spacer(minLength: 0)
 
             // Optional terminal proxy shortcut bar in RVPN mode
@@ -478,35 +468,23 @@ public struct MainView: View {
         .padding(.bottom, 14)
     }
 
-    private var liveOverviewCard: some View {
+    private var logOverviewSnapshot: LogOverviewSnapshot {
         let d = appState.lastDetectResult
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label("实时环境与代理概览", systemImage: "waveform.path.ecg")
-                    .font(AppTypography.sectionTitle)
-                Spacer()
-                Text(d.isInternetAvailable ? "网络畅通" : "离线")
-                    .font(AppTypography.badge)
-                    .foregroundStyle(d.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
-            }
-
-            SubtleDivider()
-
-            VStack(spacing: 6) {
-                infoRow(label: "当前网络", value: networkEnvironmentBadge)
-                infoRow(label: "默认 DNS", value: d.isDefaultDnsAvailable ? "解析正常" : "异常")
-                infoRow(label: "校内内网 DNS", value: d.isZjuDnsCorrect ? "已生效 (10.x)" : "未命中")
-                infoRow(
-                    label: "系统代理状态",
-                    value: appState.isSystemProxySet
-                        ? "由本应用接管 (:\(appState.activeHttpPort))"
-                        : (d.isProxyEnabled ? "由其他应用接管" : "未开启")
-                )
-            }
+        let proxyStatus: String
+        if appState.isSystemProxySet {
+            proxyStatus = "本应用 (:\(appState.activeHttpPort))"
+        } else if d.isProxyEnabled {
+            proxyStatus = "由其他应用接管"
+        } else {
+            proxyStatus = "未开启"
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .adaptiveSurfaceCard(cornerRadius: 16)
+        return LogOverviewSnapshot(
+            isInternetAvailable: d.isInternetAvailable,
+            networkBadge: networkEnvironmentBadge,
+            defaultDnsOK: d.isDefaultDnsAvailable,
+            zjuDnsOK: d.isZjuDnsCorrect,
+            proxyStatus: proxyStatus
+        )
     }
 
     // MARK: - Mode Subsections
@@ -840,11 +818,20 @@ public struct MainView: View {
     }
 }
 
+private struct LogOverviewSnapshot: Equatable {
+    let isInternetAvailable: Bool
+    let networkBadge: String
+    let defaultDnsOK: Bool
+    let zjuDnsOK: Bool
+    let proxyStatus: String
+}
+
 /// Dedicated view observing `LogManager` directly so live log updates stream smoothly when open,
 /// while incurring ZERO SwiftUI re-renders when the log drawer is collapsed.
 private struct LogDrawerView: View {
     @ObservedObject var logManager: LogManager
     @ObservedObject private var theme = ThemeManager.shared
+    let overview: LogOverviewSnapshot
     let onExport: () -> Void
     let onClose: () -> Void
 
@@ -908,6 +895,41 @@ private struct LogDrawerView: View {
             }
             .padding(3)
             .liquidGlassCapsule()
+            .padding(.horizontal, 16)
+
+            // Compact Live Network & Proxy Overview (lives inside right drawer so left panel has zero layout jump)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Label("实时环境与代理概览", systemImage: "waveform.path.ecg")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(overview.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
+                            .frame(width: 6, height: 6)
+                        Text(overview.isInternetAvailable ? "网络畅通" : "离线")
+                            .font(AppTypography.badge)
+                            .foregroundStyle(overview.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
+                    }
+                }
+
+                SubtleDivider()
+
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
+                    GridRow {
+                        overviewMetric(label: "当前网络", value: overview.networkBadge)
+                        overviewMetric(label: "默认 DNS", value: overview.defaultDnsOK ? "解析正常" : "异常")
+                    }
+                    GridRow {
+                        overviewMetric(label: "校内 DNS", value: overview.zjuDnsOK ? "已生效 (10.x)" : "未命中")
+                        overviewMetric(label: "系统代理", value: overview.proxyStatus)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .adaptiveSurfaceCard(cornerRadius: 12)
             .padding(.horizontal, 16)
 
             // Full-Height Adaptive Log Console
@@ -989,6 +1011,21 @@ private struct LogDrawerView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
+    }
+
+    private func overviewMetric(label: String, value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(value)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var filteredEntries: [LogEntry] {
