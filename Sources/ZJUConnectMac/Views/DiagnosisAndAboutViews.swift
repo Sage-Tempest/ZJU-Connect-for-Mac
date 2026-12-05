@@ -180,7 +180,7 @@ public struct AboutSheet: View {
                         Text("v\(AppState.appVersion)")
                             .font(AppTypography.mono)
                             .foregroundStyle(AppDesign.accentBlue)
-                        if let repoURL = URL(string: "https://github.com/YQYANG2233/ZJU-Connect-for-Mac") {
+                        if let repoURL = URL(string: "https://github.com/Sage-Tempest/ZJU-Connect-for-Mac") {
                             Link("GitHub 仓库", destination: repoURL)
                                 .font(AppTypography.captionMedium)
                         }

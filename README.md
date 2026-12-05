@@ -16,7 +16,7 @@
   </p>
 </div>
 
-> **开发阶段说明**：本项目当前处于 `0.2.X-dev` 活跃开发与持续打磨阶段。欢迎通过 [Issues](https://github.com/YQYANG2233/ZJU-Connect-for-Mac/issues) 反馈问题或提交建议。  
+> **开发阶段说明**：本项目当前处于 `0.2.X-dev` 活跃开发与持续打磨阶段。欢迎通过 [Issues](https://github.com/Sage-Tempest/ZJU-Connect-for-Mac/issues) 反馈问题或提交建议。  
 > 功能设计对齐 [ZJU-Connect-for-Windows](https://github.com/Mythologyli/ZJU-Connect-for-Windows)，全部 macOS 客户端代码基于 Swift / SwiftUI / AppKit 独立原生编写。
 
 ---
@@ -50,7 +50,7 @@
 ## 二、快速上手（3 步连上校内网）
 
 ### 第 1 步：下载并安装
-1. 前往本仓库右侧的 **[Releases](https://github.com/YQYANG2233/ZJU-Connect-for-Mac/releases)** 页面下载最新版 `ZJU-Connect-for-Mac-v*-arm64.dmg`（目前支持 **Apple Silicon M** 系列 Mac）。
+1. 前往本仓库右侧的 **[Releases](https://github.com/Sage-Tempest/ZJU-Connect-for-Mac/releases)** 页面下载最新版 `ZJU-Connect-for-Mac-v*-arm64.dmg`（目前支持 **Apple Silicon M** 系列 Mac）。
 2. 双击打开 DMG，将 **ZJU Connect for Mac.app** 拖入 **Applications（应用程序）** 文件夹。
 3. **首次打开若提示「无法验证开发者 / 已损坏」**：  
    由于个人开源项目采用 Ad-hoc 本地签名、未购买 Apple 公证证书，macOS 会在首次运行时拦截下载文件。在终端执行下面一行命令解除隔离属性即可正常打开：
@@ -201,7 +201,7 @@ xattr -cr "/Applications/ZJU Connect for Mac.app"
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/YQYANG2233/ZJU-Connect-for-Mac.git
+git clone https://github.com/Sage-Tempest/ZJU-Connect-for-Mac.git
 cd ZJU-Connect-for-Mac
 
 # 2. 下载并校验上游核心二进制（zju-connect v1.3.1 & weblogin v1.0.3，仅存本地不入库）
