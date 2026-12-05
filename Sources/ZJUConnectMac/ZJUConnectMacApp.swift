@@ -230,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let currentFrame = window.frame
         let currentContentSize = window.contentRect(forFrameRect: currentFrame).size
         isAnimatingDrawer = true
+        appState.isAnimatingLogDrawer = true
 
         if open {
             // Save user's compact proportional size
@@ -237,8 +238,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 lastCompactSize = currentContentSize
             }
 
-            // Relax constraints first so animation has zero resistance
-            applyWindowConstraints(expanded: true, window: window)
+            // Temporarily allow full animation span before expanding
+            window.contentResizeIncrements = NSSize(width: 1, height: 1)
+            window.contentMinSize = compactMinSize
+            window.contentMaxSize = expandedMaxSize
             appState.showLogDrawer = true
 
             var targetContentW = min(expandedMaxSize.width, max(expandedMinSize.width, lastExpandedSize.width))
@@ -272,7 +275,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 window.animator().setFrame(finalFrame, display: true)
             }, completionHandler: { [weak self] in
                 Task { @MainActor in
-                    self?.isAnimatingDrawer = false
+                    guard let self else { return }
+                    self.appState.isAnimatingLogDrawer = false
+                    self.applyWindowConstraints(expanded: true, window: window)
+                    self.isAnimatingDrawer = false
                 }
             })
         } else {
@@ -308,11 +314,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 Task { @MainActor in
                     guard let self else { return }
                     self.appState.showLogDrawer = false
+                    self.appState.isAnimatingLogDrawer = false
                     self.applyWindowConstraints(expanded: false, window: window)
                     self.isAnimatingDrawer = false
                 }
             })
         }
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard sender === mainWindow, !isAnimatingDrawer else { return frameSize }
+        if appState.showLogDrawer {
+            return NSSize(
+                width: min(expandedMaxSize.width, max(expandedMinSize.width, frameSize.width)),
+                height: min(expandedMaxSize.height, max(expandedMinSize.height, frameSize.height))
+            )
+        } else {
+            let clampedW = min(compactMaxSize.width, max(compactMinSize.width, frameSize.width))
+            let exactH = min(compactMaxSize.height, max(compactMinSize.height, (clampedW * aspectUnitH / aspectUnitW).rounded()))
+            let exactW = min(compactMaxSize.width, max(compactMinSize.width, (exactH * aspectUnitW / aspectUnitH).rounded()))
+            return NSSize(width: exactW, height: exactH)
+        }
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        guard let window = mainWindow, !isAnimatingDrawer else { return }
+        applyWindowConstraints(expanded: appState.showLogDrawer, window: window)
     }
 
     func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {

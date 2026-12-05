@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "2.0.12"
+    public static let appVersion = "2.0.13"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -54,6 +54,7 @@ public final class AppState: ObservableObject {
     @Published public var isL2tpConnected = false
     @Published public var isBusy = false
     @Published public var showLogDrawer = false
+    @Published public var isAnimatingLogDrawer = false
 
     @Published public var interfaces: [NetworkInterfaceItem] = []
     @Published public var selectedInterfaceID: String = "默认"

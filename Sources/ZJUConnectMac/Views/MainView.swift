@@ -102,7 +102,12 @@ public struct MainView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(
+            minWidth: appState.isAnimatingLogDrawer ? 371 : (appState.showLogDrawer ? 780 : 371),
+            maxWidth: appState.isAnimatingLogDrawer ? 1440 : (appState.showLogDrawer ? 1440 : 583),
+            minHeight: appState.isAnimatingLogDrawer ? 539 : (appState.showLogDrawer ? 616 : 539),
+            maxHeight: appState.isAnimatingLogDrawer ? 960 : (appState.showLogDrawer ? 960 : 847)
+        )
         .sheet(isPresented: $appState.showSettings) {
             SettingsView(appState: appState)
         }
