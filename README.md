@@ -52,11 +52,22 @@
 ### 第 1 步：下载并安装
 1. 前往本仓库右侧的 **[Releases](https://github.com/Sage-Tempest/ZJU-Connect-for-Mac/releases)** 页面下载最新版 `ZJU-Connect-for-Mac-v*-arm64.dmg`（目前支持 **Apple Silicon M** 系列 Mac）。
 2. 双击打开 DMG，将 **ZJU Connect for Mac.app** 拖入 **Applications（应用程序）** 文件夹。
-3. **首次打开若提示「无法验证开发者 / 已损坏」**：  
-   由于个人开源项目采用 Ad-hoc 本地签名、未购买 Apple 公证证书，macOS 会在首次运行时拦截下载文件。在终端执行下面一行命令解除隔离属性即可正常打开：
-   ```bash
-   xattr -cr "/Applications/ZJU Connect for Mac.app"
-   ```
+
+> **首次打开提示「无法验证开发者」或「已损坏，无法打开」怎么办？**  
+> 这是正常现象：个人开源软件没有购买 Apple 付费开发者证书，macOS 会默认拦截网上下载的应用。按下面任选一种方式放行即可：
+>
+> **方法一**：
+> 1. 先点弹窗里的「完成」或「取消」，**不要点移到废纸篓**。
+> 2. 打开左上角  → **系统设置** → **隐私与安全性**，滑到最下方。
+> 3. 找到「已阻止使用 "ZJU Connect for Mac"」，点击 **「仍要打开」** 并输入开机密码 / 按指纹即可。
+>
+> **方法二（如果提示「已损坏」或上面找不到「仍要打开」）**：
+> 1. 同时按键盘 **`⌘ Command + 空格键`**，在弹出的搜索框里输入 **`终端`**（英文系统输入 `Terminal`），按 **回车** 打开窗口。
+> 2. **完整复制**下面这一行字，粘贴进刚打开的窗口里并按 **回车**，没有报错、跳出新的一行就说明成功了：
+>    ```bash
+>    xattr -cr "/Applications/ZJU Connect for Mac.app"
+>    ```
+> 3. 关掉终端窗口，重新双击打开 **ZJU Connect for Mac** 即可正常使用。
 
 ### 第 2 步：填写浙大网络账号
 打开应用 → 点击底部 **「设置」→「通用」**，填入你的**浙大网络账号**（学号/工号）与**上网密码**，点击 **「应用」** 保存。
@@ -164,11 +175,10 @@ Host lab-server
 <details>
 <summary><strong>1. 打开时提示「ZJU Connect for Mac 已损坏，无法打开」或「无法验证开发者」？</strong></summary>
 
-这是 macOS Gatekeeper 对未经过 Apple 付费公证的开源应用的默认拦截。将应用拖到 `/Applications` 后，在终端运行：
+这是 macOS Gatekeeper 对未经过 Apple 付费公证的开源应用的默认拦截。可先在 **系统设置 → 隐私与安全性** 最下方点击 **「仍要打开」**；如果提示「已损坏」或未出现该按钮，按 **`⌘ Command + 空格键`** 搜索打开 **终端（Terminal）**，粘贴执行下面一行命令后重新打开即可：
 ```bash
 xattr -cr "/Applications/ZJU Connect for Mac.app"
 ```
-然后重新双击打开即可。
 </details>
 
 <details>
