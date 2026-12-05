@@ -280,6 +280,7 @@ private enum GuideTopic: String, CaseIterable, Identifiable {
 private final class GuideTopicModel: ObservableObject {
     @Published var topic: GuideTopic = .quickStart
     @Published var movingForward: Bool = true
+    @Published var copiedTempSshToast: Bool = false
     @Published var copiedSshToast: Bool = false
 
     func select(_ next: GuideTopic) {
@@ -400,6 +401,7 @@ public struct GuideSheet: View {
                                 title: "普通模式下终端代理（curl / git / pip / brew）",
                                 body: "不开 TUN 时，点主界面「复制终端代理命令」在 zsh 执行 export http_proxy/https_proxy/all_proxy 即可让 curl、git、pip 等走校内代理。注意：ping（ICMP）不支持 HTTP/SOCKS5 代理，OpenSSH 也不会读取这些环境变量。"
                             )
+                            tempSshCommandGuideCard()
                             sshConfigGuideCard()
                         case .campus:
                             guideCard(
@@ -424,7 +426,7 @@ public struct GuideSheet: View {
                 .id(model.topic)
                 .transition(AppMotion.directionalSlide(forward: model.movingForward))
             }
-            .frame(height: 316)
+            .frame(height: 348)
             .clipped()
             .animation(AppMotion.tabSwitch, value: model.topic)
 
@@ -482,6 +484,75 @@ public struct GuideSheet: View {
         .adaptiveSurfaceCard(cornerRadius: 14)
     }
 
+    private func tempSshCommandGuideCard() -> some View {
+        let socksPort = appState.settings.socks5Port
+        let sshCmd = "ssh -o \"ProxyCommand=nc -X 5 -x 127.0.0.1:\(socksPort) %h %p\" -p 22 your_username@10.x.x.x"
+        let displaySnippet = """
+        # 临时 SSH 登录（单次生效，无需改配置）
+        \(sshCmd)
+
+        # 临时 SCP 传文件（同样适用）
+        scp -o "ProxyCommand=nc -X 5 -x 127.0.0.1:\(socksPort) %h %p" -P 22 ./local_file your_username@10.x.x.x:~/
+        """
+
+        return HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(AppDesign.accentBlue.opacity(0.16))
+                    .frame(width: 24, height: 24)
+                Text("3")
+                    .font(AppTypography.captionMedium)
+                    .foregroundStyle(AppDesign.accentBlue)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("临时 SSH / SCP 命令（单次免改配置）")
+                        .font(AppTypography.sectionTitle)
+                    Spacer()
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(sshCmd, forType: .string)
+                        withAnimation(AppMotion.quickFeedback) {
+                            model.copiedTempSshToast = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            withAnimation(AppMotion.quickFeedback) {
+                                model.copiedTempSshToast = false
+                            }
+                        }
+                    } label: {
+                        Label(
+                            model.copiedTempSshToast ? "已复制命令" : "复制临时命令",
+                            systemImage: model.copiedTempSshToast ? "checkmark.circle.fill" : "apple.terminal"
+                        )
+                    }
+                    .buttonStyle(
+                        UniformCompactPillButtonStyle(
+                            isActive: model.copiedTempSshToast,
+                            accent: AppDesign.successGreen
+                        )
+                    )
+                }
+
+                Text("不开 TUN、且不想修改 ~/.ssh/config 时，可直接在终端临时附加 -o ProxyCommand 走本地 SOCKS5 :\(socksPort)（把示例 IP / 端口 / 用户名替换成你的目标服务器即可）：")
+                    .font(AppTypography.body)
+                    .lineSpacing(2.5)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(displaySnippet)
+                    .font(AppTypography.monoLog)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .adaptiveSurfaceCard(cornerRadius: 14)
+    }
+
     private func sshConfigGuideCard() -> some View {
         let socksPort = appState.settings.socks5Port
         let snippet = """
@@ -497,13 +568,13 @@ public struct GuideSheet: View {
                 Circle()
                     .fill(AppDesign.accentBlue.opacity(0.16))
                     .frame(width: 24, height: 24)
-                Text("3")
+                Text("4")
                     .font(AppTypography.captionMedium)
                     .foregroundStyle(AppDesign.accentBlue)
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("普通模式下让 SSH / VS Code 走校内代理")
+                    Text("长期配置：~/.ssh/config 与 VS Code Remote")
                         .font(AppTypography.sectionTitle)
                     Spacer()
                     Button {

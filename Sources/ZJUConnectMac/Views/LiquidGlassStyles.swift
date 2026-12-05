@@ -362,6 +362,115 @@ public struct UniformCompactPillButtonStyle: ButtonStyle {
     }
 }
 
+/// Unified capsule action button style shared by MainView CTA and all Sheet action bars
+/// (Settings, Guide, Diagnosis, About, Captcha, Port Forwarding) so every button matches the
+/// same crisp Liquid Glass capsule geometry as `UniformDockButtonStyle` and `UniformCompactPillButtonStyle`.
+public enum UniformActionButtonSize {
+    case small
+    case regular
+    case large
+
+    var height: CGFloat {
+        switch self {
+        case .small: return 28
+        case .regular: return 32
+        case .large: return 40
+        }
+    }
+
+    var horizontalPadding: CGFloat {
+        switch self {
+        case .small: return 11
+        case .regular: return 16
+        case .large: return 18
+        }
+    }
+
+    var minWidth: CGFloat? {
+        switch self {
+        case .small: return nil
+        case .regular: return 74
+        case .large: return nil
+        }
+    }
+}
+
+public struct UniformActionButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    let prominent: Bool
+    let tint: Color
+    let size: UniformActionButtonSize
+
+    public init(
+        prominent: Bool,
+        tint: Color = AppDesign.accentBlue,
+        size: UniformActionButtonSize = .regular
+    ) {
+        self.prominent = prominent
+        self.tint = tint
+        self.size = size
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && isEnabled
+        configuration.label
+            .font(size == .large ? AppTypography.primaryButton : (size == .small ? AppTypography.captionMedium : AppTypography.buttonLabel))
+            .foregroundStyle(prominent ? Color.white : Color.primary)
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(minWidth: size.minWidth, maxWidth: size == .large ? .infinity : nil)
+            .frame(height: size.height)
+            .background {
+                if prominent {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [tint, tint.opacity(0.88)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.85)
+                        }
+                        .shadow(
+                            color: isEnabled ? tint.opacity(size == .large ? 0.34 : 0.26) : .clear,
+                            radius: size == .large ? 7 : 5,
+                            x: 0,
+                            y: 2
+                        )
+                } else {
+                    secondaryBackground
+                }
+            }
+            .contentShape(Capsule())
+            .scaleEffect(pressed ? 0.97 : 1.0)
+            .opacity(!isEnabled ? 0.48 : (pressed ? 0.88 : 1.0))
+            .animation(AppMotion.quickFeedback, value: pressed)
+            .animation(AppMotion.quickFeedback, value: isEnabled)
+    }
+
+    @ViewBuilder
+    private var secondaryBackground: some View {
+        if #available(macOS 26.0, *) {
+            Color.clear
+                .glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            Capsule()
+                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color(nsColor: .controlBackgroundColor).opacity(0.92))
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.11),
+                            lineWidth: 0.85
+                        )
+                }
+        }
+    }
+}
+
 public extension View {
     /// Clean adaptive content card (preferred for forms, info cards, logs, guide cards, diagnosis tables).
     func adaptiveSurfaceCard(cornerRadius: CGFloat = 16, tint: Color? = nil) -> some View {
@@ -377,26 +486,15 @@ public extension View {
         modifier(LiquidGlassCapsuleModifier(tintColor: tint, interactive: interactive))
     }
 
-    @ViewBuilder
-    func liquidGlassProminentButton(tint: Color = AppDesign.accentBlue) -> some View {
-        if #available(macOS 26.0, *) {
-            self
-                .buttonStyle(.glassProminent)
-                .tint(tint)
-        } else {
-            self
-                .buttonStyle(.borderedProminent)
-                .tint(tint)
-        }
+    func liquidGlassProminentButton(
+        tint: Color = AppDesign.accentBlue,
+        size: UniformActionButtonSize = .regular
+    ) -> some View {
+        self.buttonStyle(UniformActionButtonStyle(prominent: true, tint: tint, size: size))
     }
 
-    @ViewBuilder
-    func liquidGlassButton() -> some View {
-        if #available(macOS 26.0, *) {
-            self.buttonStyle(.glass)
-        } else {
-            self.buttonStyle(.bordered)
-        }
+    func liquidGlassButton(size: UniformActionButtonSize = .regular) -> some View {
+        self.buttonStyle(UniformActionButtonStyle(prominent: false, size: size))
     }
 }
 

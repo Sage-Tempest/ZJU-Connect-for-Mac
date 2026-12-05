@@ -310,18 +310,15 @@ public struct MainView: View {
                         if appState.isBusy {
                             ProgressView()
                                 .controlSize(.small)
+                                .tint(.white)
                         } else {
                             Image(systemName: primaryButtonIcon)
                                 .font(.system(size: 14, weight: .semibold))
                         }
                         Text(primaryButtonTitle)
-                            .font(AppTypography.primaryButton)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
                 }
-                .liquidGlassProminentButton(tint: primaryButtonTint)
-                .controlSize(.large)
+                .liquidGlassProminentButton(tint: primaryButtonTint, size: .large)
                 .disabled(appState.isBusy)
             }
             .padding(16)
@@ -638,10 +635,8 @@ public struct MainView: View {
                     Task { await appState.refreshInterfaces() }
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
-                        .font(AppTypography.captionMedium)
                 }
-                .liquidGlassButton()
-                .controlSize(.small)
+                .liquidGlassButton(size: .small)
                 .disabled(appState.isWebLogged || appState.isBusy)
             }
 
@@ -683,20 +678,16 @@ public struct MainView: View {
                     appState.showCreateL2tpConfirm = true
                 } label: {
                     Label("创建 L2TP VPN", systemImage: "plus.circle")
-                        .font(AppTypography.captionMedium)
                 }
-                .liquidGlassButton()
-                .controlSize(.small)
+                .liquidGlassButton(size: .small)
                 .disabled(appState.isL2tpConnected || appState.isBusy)
 
                 Button {
                     Task { await appState.requestSetStaticRoutes() }
                 } label: {
                     Label("设置静态路由", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                        .font(AppTypography.captionMedium)
                 }
-                .liquidGlassButton()
-                .controlSize(.small)
+                .liquidGlassButton(size: .small)
                 .disabled(appState.isBusy)
             }
         }
