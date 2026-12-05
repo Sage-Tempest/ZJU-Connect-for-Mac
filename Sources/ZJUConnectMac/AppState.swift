@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "2.0.11"
+    public static let appVersion = "2.0.12"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -95,6 +95,20 @@ public final class AppState: ObservableObject {
     private var hasStarted = false
 
     public var onStatusChanged: (() -> Void)?
+    public var onRequestLogDrawerChange: ((Bool) -> Void)?
+
+    public func toggleLogDrawer() {
+        setLogDrawer(!showLogDrawer)
+    }
+
+    public func setLogDrawer(_ open: Bool) {
+        guard open != showLogDrawer else { return }
+        if let handler = onRequestLogDrawerChange {
+            handler(open)
+        } else {
+            showLogDrawer = open
+        }
+    }
 
     public init() {
         let loaded = settingsStore.load()

@@ -1,6 +1,6 @@
 import SwiftUI
 import AppKit
-import Combine
+import QuartzCore
 import Darwin
 import ZJUConnectCore
 
@@ -34,9 +34,7 @@ struct ZJUConnectMacApp: App {
             CommandGroup(after: .newItem) {
                 Button("切换运行日志面板") {
                     appDelegate.showMainWindow()
-                    withAnimation(AppMotion.contentFade) {
-                        appDelegate.appState.showLogDrawer.toggle()
-                    }
+                    appDelegate.appState.toggleLogDrawer()
                 }
                 .keyboardShortcut("l", modifiers: .command)
 
@@ -106,20 +104,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let appState = AppState()
     private var statusItem: NSStatusItem?
     private weak var mainWindow: NSWindow?
-    private var logDrawerCancellable: AnyCancellable?
+    private var isAnimatingDrawer = false
+
+    // Exact integer multiples of 53 : 77 (zero floating-point rounding drift at min/max!)
+    private let aspectUnitW: CGFloat = 53
+    private let aspectUnitH: CGFloat = 77
+    private let baseCompactSize = NSSize(width: 424, height: 616)   // 8x
+    private let compactMinSize = NSSize(width: 371, height: 539)    // 7x
+    private let compactMaxSize = NSSize(width: 583, height: 847)    // 11x
+
+    private let expandedMinSize = NSSize(width: 780, height: 616)
+    private let expandedMaxSize = NSSize(width: 1440, height: 960)
+
     private var lastCompactSize = NSSize(width: 424, height: 616)
-    private var lastExpandedWidth: CGFloat = 900
-    private var lastExpandedHeight: CGFloat = 616
-    private let baseCompactWidth: CGFloat = 424
-    private let baseCompactHeight: CGFloat = 616
-    private let compactMinWidth: CGFloat = 374
-    private let compactMinHeight: CGFloat = 543
-    private let compactMaxWidth: CGFloat = 615
-    private let compactMaxHeight: CGFloat = 893
-    private let expandedMinWidth: CGFloat = 780
-    private let expandedMinHeight: CGFloat = 616
-    private let expandedMaxWidth: CGFloat = 1440
-    private let expandedMaxHeight: CGFloat = 960
+    private var lastExpandedSize = NSSize(width: 900, height: 616)
     private var shouldStartMinimized = false
     private var isQuitting = false
 
@@ -149,13 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appState.onStatusChanged = { [weak self] in
             self?.refreshStatusMenu()
         }
-        logDrawerCancellable = appState.$showLogDrawer
-            .dropFirst()
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] expanded in
-                self?.updateMainWindowSize(expanded: expanded, animated: true)
-            }
+        appState.onRequestLogDrawerChange = { [weak self] open in
+            self?.animateLogDrawer(open: open)
+        }
         appState.startIfNeeded()
 
         DistributedNotificationCenter.default().addObserver(
@@ -203,81 +197,121 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
             window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.isMovableByWindowBackground = true
-            updateMainWindowSize(expanded: appState.showLogDrawer, animated: false)
+            applyWindowConstraints(expanded: appState.showLogDrawer, window: window)
             if shouldStartMinimized {
                 window.orderOut(nil)
             }
         }
     }
 
-    func updateMainWindowSize(expanded: Bool, animated: Bool) {
-        guard let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) else {
-            return
-        }
-        let currentFrame = window.frame
-
-        // Keep Full-Screen & Zoom disabled in both modes
+    private func applyWindowConstraints(expanded: Bool, window: NSWindow) {
         window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
         window.standardWindowButton(.zoomButton)?.isEnabled = false
         window.styleMask.insert(.resizable)
 
         if expanded {
-            // Save current compact proportional size before expanding
-            if currentFrame.width < expandedMinWidth {
-                lastCompactSize = currentFrame.size
-            }
-
-            // Switch to free resize (clears aspectRatio cleanly in AppKit) with strict readable minSize
-            window.resizeIncrements = NSSize(width: 1, height: 1)
-            window.minSize = NSSize(width: expandedMinWidth, height: expandedMinHeight)
-            window.maxSize = NSSize(width: expandedMaxWidth, height: expandedMaxHeight)
-
-            let targetWidth = min(expandedMaxWidth, max(expandedMinWidth, lastExpandedWidth))
-            let targetHeight = min(expandedMaxHeight, max(expandedMinHeight, lastExpandedHeight))
-
-            var newOriginX = currentFrame.origin.x
-            var newOriginY = currentFrame.maxY - targetHeight
-            var finalWidth = targetWidth
-            var finalHeight = targetHeight
-
-            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-                finalWidth = min(finalWidth, visible.width - 24)
-                finalHeight = min(finalHeight, visible.height - 24)
-                let overflowRight = (newOriginX + finalWidth) - (visible.maxX - 12)
-                if overflowRight > 0 {
-                    newOriginX = max(visible.minX + 12, newOriginX - overflowRight)
-                }
-                newOriginY = currentFrame.maxY - finalHeight
-                if newOriginY < visible.minY + 12 {
-                    newOriginY = visible.minY + 12
-                }
-            }
-
-            let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: finalWidth, height: finalHeight)
-            window.setFrame(targetFrame, display: true, animate: animated)
+            window.contentResizeIncrements = NSSize(width: 1, height: 1)
+            window.contentMinSize = expandedMinSize
+            window.contentMaxSize = expandedMaxSize
         } else {
-            // Save current expanded log window size before collapsing
-            if currentFrame.width >= expandedMinWidth {
-                lastExpandedWidth = currentFrame.width
-                lastExpandedHeight = currentFrame.height
+            window.contentMinSize = compactMinSize
+            window.contentMaxSize = compactMaxSize
+            window.contentAspectRatio = NSSize(width: aspectUnitW, height: aspectUnitH)
+        }
+    }
+
+    func animateLogDrawer(open: Bool) {
+        guard !isAnimatingDrawer else { return }
+        guard let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) else {
+            appState.showLogDrawer = open
+            return
+        }
+
+        let currentFrame = window.frame
+        let currentContentSize = window.contentRect(forFrameRect: currentFrame).size
+        isAnimatingDrawer = true
+
+        if open {
+            // Save user's compact proportional size
+            if currentContentSize.width < expandedMinSize.width {
+                lastCompactSize = currentContentSize
             }
 
-            // Lock to native proportional aspect ratio (424 : 616) — zero twitch, zero bounce!
-            window.minSize = NSSize(width: compactMinWidth, height: compactMinHeight)
-            window.maxSize = NSSize(width: compactMaxWidth, height: compactMaxHeight)
-            window.aspectRatio = NSSize(width: baseCompactWidth, height: baseCompactHeight)
+            // Relax constraints first so animation has zero resistance
+            applyWindowConstraints(expanded: true, window: window)
+            appState.showLogDrawer = true
 
-            let targetWidth = min(compactMaxWidth, max(compactMinWidth, lastCompactSize.width))
-            let targetHeight = (targetWidth * (baseCompactHeight / baseCompactWidth)).rounded()
-            let clampedHeight = min(compactMaxHeight, max(compactMinHeight, targetHeight))
+            var targetContentW = min(expandedMaxSize.width, max(expandedMinSize.width, lastExpandedSize.width))
+            var targetContentH = min(expandedMaxSize.height, max(expandedMinSize.height, lastExpandedSize.height))
+            var targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetContentW, height: targetContentH)))
 
-            var newOriginY = currentFrame.maxY - clampedHeight
-            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, newOriginY < visible.minY + 12 {
-                newOriginY = visible.minY + 12
+            var originX = currentFrame.origin.x
+            var originY = currentFrame.maxY - targetFrame.height
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                if targetFrame.width > visible.width - 24 {
+                    targetContentW = max(expandedMinSize.width, visible.width - 24)
+                }
+                if targetFrame.height > visible.height - 24 {
+                    targetContentH = max(expandedMinSize.height, visible.height - 24)
+                }
+                targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetContentW, height: targetContentH)))
+                let overflowRight = (originX + targetFrame.width) - (visible.maxX - 12)
+                if overflowRight > 0 {
+                    originX = max(visible.minX + 12, originX - overflowRight)
+                }
+                originY = currentFrame.maxY - targetFrame.height
+                if originY < visible.minY + 12 {
+                    originY = visible.minY + 12
+                }
+            }
+            let finalFrame = NSRect(x: originX, y: originY, width: targetFrame.width, height: targetFrame.height)
+
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().setFrame(finalFrame, display: true)
+            }, completionHandler: { [weak self] in
+                Task { @MainActor in
+                    self?.isAnimatingDrawer = false
+                }
+            })
+        } else {
+            // Save user's expanded log size
+            if currentContentSize.width >= expandedMinSize.width {
+                lastExpandedSize = currentContentSize
             }
 
-            let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: targetWidth, height: clampedHeight)
-            window.setFrame(targetFrame, display: true, animate: animated)
+            // Compute exact 53:77 compact target size (snapped cleanly to avoid any post-animation adjustment)
+            let clampedW = min(compactMaxSize.width, max(compactMinSize.width, lastCompactSize.width))
+            let exactH = min(compactMaxSize.height, max(compactMinSize.height, (clampedW * aspectUnitH / aspectUnitW).rounded()))
+            let exactW = min(compactMaxSize.width, max(compactMinSize.width, (exactH * aspectUnitW / aspectUnitH).rounded()))
+            let targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: exactW, height: exactH)))
+
+            var originY = currentFrame.maxY - targetFrame.height
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, originY < visible.minY + 12 {
+                originY = visible.minY + 12
+            }
+            let finalFrame = NSRect(x: currentFrame.origin.x, y: originY, width: targetFrame.width, height: targetFrame.height)
+
+            // Temporarily allow shrinking below expandedMinSize without engaging aspectRatio mid-animation
+            window.contentResizeIncrements = NSSize(width: 1, height: 1)
+            window.contentMinSize = compactMinSize
+            window.contentMaxSize = expandedMaxSize
+
+            // Glide the window smoothly shut while the right drawer clips away cleanly,
+            // THEN switch to compact proportional mode at the exact final frame (zero jump/bounce!).
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().setFrame(finalFrame, display: true)
+            }, completionHandler: { [weak self] in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.appState.showLogDrawer = false
+                    self.applyWindowConstraints(expanded: false, window: window)
+                    self.isAnimatingDrawer = false
+                }
+            })
         }
     }
 

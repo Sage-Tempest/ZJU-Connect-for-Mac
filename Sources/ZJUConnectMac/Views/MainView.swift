@@ -50,34 +50,47 @@ public struct MainView: View {
 
             GeometryReader { geo in
                 if appState.showLogDrawer {
-                    let leftColumnWidth = min(432, max(376, (geo.size.width * 0.42).rounded()))
+                    // Continuous pixel-exact transition between scaled compact (down to 371x539) and full expanded (780x616+):
+                    // When height < 616 (only during open/close animation from a scaled-down compact window),
+                    // the left control panel smoothly scales down proportionally so there is ZERO 1px jump at either end!
+                    let baseW: CGFloat = 424
+                    let baseH: CGFloat = 616
+                    let transitionScale = min(1.0, geo.size.height / baseH)
+                    let leftColumnWidth: CGFloat = transitionScale < 0.999
+                        ? (baseW * transitionScale).rounded()
+                        : min(432, max(376, (geo.size.width * 0.42).rounded()))
+                    let remainingWidth = max(0, geo.size.width - leftColumnWidth - 1)
+
                     HStack(spacing: 0) {
-                        controlSurface(showTallOverview: geo.size.height >= 740, topSafePadding: 28)
-                            .frame(width: leftColumnWidth)
-                            .frame(maxHeight: .infinity)
+                        if transitionScale < 0.999 {
+                            controlSurface(showTallOverview: false, topSafePadding: 32)
+                                .frame(width: baseW, height: baseH)
+                                .scaleEffect(transitionScale, anchor: .topLeading)
+                                .frame(width: leftColumnWidth, height: geo.size.height, alignment: .topLeading)
+                        } else {
+                            controlSurface(showTallOverview: geo.size.height >= 740, topSafePadding: 28)
+                                .frame(width: leftColumnWidth, height: geo.size.height)
+                        }
 
-                        Divider()
-                            .opacity(0.32)
-                            .padding(.vertical, 16)
+                        if remainingWidth > 12 {
+                            Divider()
+                                .opacity(0.32)
+                                .padding(.vertical, 16)
 
-                        LogDrawerView(
-                            logManager: appState.logManager,
-                            onExport: { appState.exportLogs() },
-                            onClose: {
-                                withAnimation(AppMotion.contentFade) {
-                                    appState.showLogDrawer = false
-                                }
-                            }
-                        )
-                        .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
-                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .clipped()
-                        .transition(.opacity)
+                            LogDrawerView(
+                                logManager: appState.logManager,
+                                onExport: { appState.exportLogs() },
+                                onClose: { appState.setLogDrawer(false) }
+                            )
+                            .frame(width: max(360, remainingWidth), height: geo.size.height)
+                            .frame(width: remainingWidth, height: geo.size.height, alignment: .leading)
+                            .clipped()
+                        }
                     }
-                    .frame(width: geo.size.width, height: geo.size.height)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
                 } else {
                     // Compact initial view: true proportional vector scaling of entire panel
-                    // (cards, fonts, toggles, icons, and buttons scale harmoniously together)
+                    // Exact 53:77 aspect ratio enforced solely by AppKit (zero SwiftUI constraint fighting!)
                     let baseW: CGFloat = 424
                     let baseH: CGFloat = 616
                     let scale = min(geo.size.width / baseW, geo.size.height / baseH)
@@ -89,12 +102,7 @@ public struct MainView: View {
                 }
             }
         }
-        .frame(
-            minWidth: appState.showLogDrawer ? 780 : 374,
-            maxWidth: appState.showLogDrawer ? 1440 : 615,
-            minHeight: appState.showLogDrawer ? 616 : 543,
-            maxHeight: appState.showLogDrawer ? 960 : 893
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $appState.showSettings) {
             SettingsView(appState: appState)
         }
@@ -431,9 +439,7 @@ public struct MainView: View {
                     isActive: appState.showLogDrawer,
                     help: appState.showLogDrawer ? "收起运行日志 (⌘L)" : "展开运行日志 (⌘L)"
                 ) {
-                    withAnimation(AppMotion.contentFade) {
-                        appState.showLogDrawer.toggle()
-                    }
+                    appState.toggleLogDrawer()
                 }
 
                 dockGlassButton(
