@@ -317,7 +317,7 @@ public struct SettingsView: View {
                 }
 
                 let sysAccentName = ThemeManager.systemAccentDisplayName(for: ThemeManager.currentSystemAccentPreferenceCode())
-                Text("当前 macOS 强调色：\(sysAccentName)。当系统为默认多色时保持求是蓝，选定其他强调色时界面与应用图标同步跟随。")
+                Text("当前 macOS 强调色：\(sysAccentName)。当系统为默认多色时保持默认蓝色，选定其他强调色时界面与应用图标同步跟随。")
                     .font(AppTypography.caption)
                     .lineSpacing(2)
                     .foregroundStyle(.secondary)
