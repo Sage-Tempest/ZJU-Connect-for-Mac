@@ -179,8 +179,12 @@ public struct SettingsView: View {
                 }
             }
             .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: 620, height: 520)
+        .frame(
+            minWidth: 600, idealWidth: 620, maxWidth: 740,
+            minHeight: 480, idealHeight: 530, maxHeight: 740
+        )
         .sheet(isPresented: $model.showPortForwarding) {
             PortForwardingSheet(
                 tcpPortForwarding: $model.draft.tcpPortForwarding,
@@ -646,7 +650,7 @@ public struct PortForwardingSheet: View {
                 TextEditor(text: $model.rulesText)
                     .font(AppTypography.mono)
                     .scrollContentBackground(.hidden)
-                    .frame(minHeight: 150)
+                    .frame(minHeight: 150, maxHeight: .infinity)
                     .padding(8)
                     .adaptiveSurfaceCard(cornerRadius: 12)
 
@@ -673,7 +677,11 @@ public struct PortForwardingSheet: View {
                 }
             }
             .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: 520, height: 380)
+        .frame(
+            minWidth: 520, idealWidth: 520, maxWidth: 680,
+            minHeight: 380, idealHeight: 400, maxHeight: 620
+        )
     }
 }

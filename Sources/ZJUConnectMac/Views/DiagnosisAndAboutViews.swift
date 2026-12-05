@@ -10,97 +10,95 @@ public struct DiagnosisSheet: View {
     private static let ciContext = CIContext()
 
     public var body: some View {
-        ZStack {
-            AmbientGlassBackdrop(tone: .idle)
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    UnifiedSheetHeader(
-                        icon: "stethoscope",
-                        title: "网络诊断",
-                        subtitle: "检测 DNS、浙大校园网接口与互联网连通性"
-                    )
-                    if appState.isRunningDiagnosis {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-
-                ZStack {
-                    if appState.isRunningDiagnosis {
-                        VStack(spacing: 12) {
-                            ProgressView("正在检测 DNS、校园网、有线/无线接口与互联网连通性...")
-                                .font(AppTypography.body)
-                                .frame(maxWidth: .infinity, minHeight: 244)
-                        }
-                        .transition(.opacity)
-                    } else {
-                        let res = appState.lastDetectResult
-                        HStack(alignment: .top, spacing: 16) {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text("本机检测详情")
-                                    .font(AppTypography.sectionTitle)
-                                diagRow("默认 DNS 可用", ok: res.isDefaultDnsAvailable)
-                                diagRow("ZJU 校园网", ok: res.isZjuNet)
-                                diagRow("ZJU 内网 DNS 解析", ok: res.isZjuDnsCorrect)
-                                diagRow("ZJUWLAN", ok: res.isZjuWlan)
-                                diagRow("ZJUWLAN-Secure", ok: res.isZjuWlanSecure)
-                                diagRow("ZJU 有线网", ok: res.isZjuLan, detail: res.isZjuLan ? res.zjuLanGateway : nil)
-                                diagRow("互联网连接", ok: res.isInternetAvailable)
-                                diagRow("系统代理已开启", ok: res.isProxyEnabled, neutral: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .adaptiveSurfaceCard(cornerRadius: 14)
-
-                            VStack(spacing: 8) {
-                                if let qrImage = generateQRCode(from: res.diagnosisURLString) {
-                                    Image(nsImage: qrImage)
-                                        .interpolation(.none)
-                                        .resizable()
-                                        .frame(width: 170, height: 170)
-                                        .padding(8)
-                                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
-                                }
-                                Text("使用手机扫码诊断")
-                                    .font(AppTypography.caption)
-                                    .foregroundStyle(.secondary)
-                                if let url = URL(string: res.diagnosisURLString) {
-                                    Link("在浏览器中打开诊断页面", destination: url)
-                                        .font(AppTypography.captionMedium)
-                                }
-                            }
-                        }
-                        .transition(AppMotion.subtleRise)
-                    }
-                }
-                .frame(minHeight: 244)
-                .animation(AppMotion.contentFade, value: appState.isRunningDiagnosis)
-
-                HStack {
-                    Button {
-                        Task { await appState.runNetworkDiagnosis() }
-                    } label: {
-                        Label("重新检测", systemImage: "arrow.clockwise")
-                    }
-                    .liquidGlassButton()
-                    .disabled(appState.isRunningDiagnosis)
-
-                    Spacer()
-
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("关闭")
-                    }
-                    .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .keyboardShortcut(.defaultAction)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                UnifiedSheetHeader(
+                    icon: "stethoscope",
+                    title: "网络诊断",
+                    subtitle: "检测 DNS、浙大校园网接口与互联网连通性"
+                )
+                if appState.isRunningDiagnosis {
+                    ProgressView()
+                        .controlSize(.small)
                 }
             }
-            .padding(20)
+
+            ZStack {
+                if appState.isRunningDiagnosis {
+                    VStack(spacing: 12) {
+                        ProgressView("正在检测 DNS、校园网、有线/无线接口与互联网连通性...")
+                            .font(AppTypography.body)
+                            .frame(maxWidth: .infinity, minHeight: 244)
+                    }
+                    .transition(.opacity)
+                } else {
+                    let res = appState.lastDetectResult
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("本机检测详情")
+                                .font(AppTypography.sectionTitle)
+                            diagRow("默认 DNS 可用", ok: res.isDefaultDnsAvailable)
+                            diagRow("ZJU 校园网", ok: res.isZjuNet)
+                            diagRow("ZJU 内网 DNS 解析", ok: res.isZjuDnsCorrect)
+                            diagRow("ZJUWLAN", ok: res.isZjuWlan)
+                            diagRow("ZJUWLAN-Secure", ok: res.isZjuWlanSecure)
+                            diagRow("ZJU 有线网", ok: res.isZjuLan, detail: res.isZjuLan ? res.zjuLanGateway : nil)
+                            diagRow("互联网连接", ok: res.isInternetAvailable)
+                            diagRow("系统代理已开启", ok: res.isProxyEnabled, neutral: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .adaptiveSurfaceCard(cornerRadius: 14)
+
+                        VStack(spacing: 8) {
+                            if let qrImage = generateQRCode(from: res.diagnosisURLString) {
+                                Image(nsImage: qrImage)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .frame(width: 170, height: 170)
+                                    .padding(8)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+                            }
+                            Text("使用手机扫码诊断")
+                                .font(AppTypography.caption)
+                                .foregroundStyle(.secondary)
+                            if let url = URL(string: res.diagnosisURLString) {
+                                Link("在浏览器中打开诊断页面", destination: url)
+                                    .font(AppTypography.captionMedium)
+                            }
+                        }
+                    }
+                    .transition(AppMotion.subtleRise)
+                }
+            }
+            .frame(minHeight: 244)
+            .animation(AppMotion.contentFade, value: appState.isRunningDiagnosis)
+
+            HStack {
+                Button {
+                    Task { await appState.runNetworkDiagnosis() }
+                } label: {
+                    Label("重新检测", systemImage: "arrow.clockwise")
+                }
+                .liquidGlassButton()
+                .disabled(appState.isRunningDiagnosis)
+
+                Spacer()
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text("关闭")
+                }
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .keyboardShortcut(.defaultAction)
+            }
         }
+        .padding(20)
         .frame(width: 560)
+        .fixedSize(horizontal: true, vertical: true)
+        .background { AmbientGlassBackdrop(tone: .idle) }
     }
 
     private func diagRow(_ title: String, ok: Bool, detail: String? = nil, neutral: Bool = false) -> some View {
@@ -171,69 +169,67 @@ public struct AboutSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     public var body: some View {
-        ZStack {
-            AmbientGlassBackdrop(tone: .idle)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                QiushiEagleMascotView(size: 74, cornerRadius: 18)
 
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 14) {
-                    QiushiEagleMascotView(size: 74, cornerRadius: 18)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("ZJU Connect for Mac")
-                            .font(AppTypography.sheetTitle)
-                        Text("v\(AppState.appVersion)")
-                            .font(AppTypography.mono)
-                            .foregroundStyle(AppDesign.accentBlue)
-                        Text("原生 macOS 浙大校园网客户端 · LGPL-3.0")
-                            .font(AppTypography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ZJU Connect for Mac")
+                        .font(AppTypography.sheetTitle)
+                    Text("v\(AppState.appVersion)")
+                        .font(AppTypography.mono)
+                        .foregroundStyle(AppDesign.accentBlue)
+                    Text("原生 macOS 浙大校园网客户端 · LGPL-3.0")
+                        .font(AppTypography.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(12)
-                .adaptiveSurfaceCard(cornerRadius: 16)
-
-                VStack(alignment: .leading, spacing: 11) {
-                    creditItem(
-                        name: "ZJU-Connect-for-Windows（功能设计参考）",
-                        desc: "原作者 Myth · LGPL-3.0",
-                        url: "https://github.com/Mythologyli/ZJU-Connect-for-Windows"
-                    )
-                    SubtleDivider()
-                    creditItem(
-                        name: "zju-connect v1.3.1 (darwin-arm64)",
-                        desc: "ZJU RVPN 核心程序（基于 lyc8503/EasierConnect）· AGPL-3.0",
-                        url: "https://github.com/Mythologyli/zju-connect"
-                    )
-                    SubtleDivider()
-                    creditItem(
-                        name: "zju-web-login v1.0.3 (macOS-arm64)",
-                        desc: "ZJU 网页认证登录工具（原作者 Azuk 443 / Myth）· MIT",
-                        url: "https://github.com/Mythologyli/zju-web-login"
-                    )
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .adaptiveSurfaceCard(cornerRadius: 14)
-
-                Text("注：内置上游核心程序均以未修改的独立子进程方式调用，完整开源协议文本随应用程序包附带于 Resources/Licenses 目录。")
-                    .font(AppTypography.caption)
-                    .foregroundStyle(.secondary)
-
-                HStack {
-                    Spacer()
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("关闭")
-                    }
-                    .liquidGlassProminentButton(tint: AppDesign.accentBlue)
-                    .keyboardShortcut(.defaultAction)
-                }
+                Spacer()
             }
-            .padding(20)
+            .padding(12)
+            .adaptiveSurfaceCard(cornerRadius: 16)
+
+            VStack(alignment: .leading, spacing: 11) {
+                creditItem(
+                    name: "ZJU-Connect-for-Windows（功能设计参考）",
+                    desc: "原作者 Myth · LGPL-3.0",
+                    url: "https://github.com/Mythologyli/ZJU-Connect-for-Windows"
+                )
+                SubtleDivider()
+                creditItem(
+                    name: "zju-connect v1.3.1 (darwin-arm64)",
+                    desc: "ZJU RVPN 核心程序（基于 lyc8503/EasierConnect）· AGPL-3.0",
+                    url: "https://github.com/Mythologyli/zju-connect"
+                )
+                SubtleDivider()
+                creditItem(
+                    name: "zju-web-login v1.0.3 (macOS-arm64)",
+                    desc: "ZJU 网页认证登录工具（原作者 Azuk 443 / Myth）· MIT",
+                    url: "https://github.com/Mythologyli/zju-web-login"
+                )
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .adaptiveSurfaceCard(cornerRadius: 14)
+
+            Text("注：内置上游核心程序均以未修改的独立子进程方式调用，完整开源协议文本随应用程序包附带于 Resources/Licenses 目录。")
+                .font(AppTypography.caption)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Text("关闭")
+                }
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .keyboardShortcut(.defaultAction)
+            }
         }
+        .padding(20)
         .frame(width: 500)
+        .fixedSize(horizontal: true, vertical: true)
+        .background { AmbientGlassBackdrop(tone: .idle) }
     }
 
     private func creditItem(name: String, desc: String, url: String) -> some View {
@@ -443,7 +439,7 @@ public struct GuideSheet: View {
                 .id(model.topic)
                 .transition(AppMotion.directionalSlide(forward: model.movingForward))
             }
-            .frame(height: 348)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .animation(AppMotion.tabSwitch, value: model.topic)
 
@@ -471,8 +467,12 @@ public struct GuideSheet: View {
             }
             }
             .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(width: 580)
+        .frame(
+            minWidth: 560, idealWidth: 580, maxWidth: 720,
+            minHeight: 480, idealHeight: 540, maxHeight: 760
+        )
     }
 
     private func guideCard(step: String, title: String, body: String) -> some View {

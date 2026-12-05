@@ -38,7 +38,7 @@ swift test
 
 构建产物位于 `dist/`：
 - `dist/ZJU Connect for Mac.app`
-- `dist/ZJU-Connect-for-Mac-v0.2.20-dev-arm64.dmg`
+- `dist/ZJU-Connect-for-Mac-v0.2.21-dev-arm64.dmg`
 
 ## 开源协议与致谢
 
