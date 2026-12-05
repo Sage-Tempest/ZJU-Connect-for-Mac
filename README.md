@@ -16,7 +16,7 @@
   </p>
 </div>
 
-> **开发阶段说明**：本项目当前处于 `0.2.X-dev` 活跃开发与持续打磨阶段，已可稳定日常使用。欢迎通过 [Issues](https://github.com/YQYANG2233/ZJU-Connect-for-Mac/issues) 反馈问题或提交建议。  
+> **开发阶段说明**：本项目当前处于 `0.2.X-dev` 活跃开发与持续打磨阶段。欢迎通过 [Issues](https://github.com/YQYANG2233/ZJU-Connect-for-Mac/issues) 反馈问题或提交建议。  
 > 功能设计对齐 [ZJU-Connect-for-Windows](https://github.com/Mythologyli/ZJU-Connect-for-Windows)，全部 macOS 客户端代码基于 Swift / SwiftUI / AppKit 独立原生编写。
 
 ---
