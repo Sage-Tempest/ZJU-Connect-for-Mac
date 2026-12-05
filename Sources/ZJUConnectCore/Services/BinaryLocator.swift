@@ -65,4 +65,26 @@ public enum BinaryLocator {
         }
         return nil
     }
+
+    public static func locateResource(subpath: String) -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+
+        if let resURL = Bundle.main.resourceURL {
+            candidates.append(resURL.appendingPathComponent(subpath))
+        }
+        if let execURL = Bundle.main.executableURL {
+            let contentsDir = execURL.deletingLastPathComponent().deletingLastPathComponent()
+            candidates.append(contentsDir.appendingPathComponent("Resources/\(subpath)"))
+        }
+        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
+        candidates.append(cwd.appendingPathComponent("Resources/\(subpath)"))
+
+        for candidate in candidates {
+            if fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
+    }
 }

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="ZJU Connect for Mac"
 EXEC_NAME="ZJUConnectMac"
-VERSION="2.0.16"
+VERSION="0.2.17-dev"
 BUNDLE_ID="com.zjuconnect.mac"
 
 DIST_DIR="$ROOT_DIR/dist"
@@ -48,6 +48,7 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Resources/Binaries"
 mkdir -p "$APP_BUNDLE/Contents/Resources/Licenses"
+mkdir -p "$APP_BUNDLE/Contents/Resources/Icons"
 
 cp "$RELEASE_BIN" "$APP_BUNDLE/Contents/MacOS/$EXEC_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$EXEC_NAME"
@@ -60,6 +61,7 @@ cp "$ROOT_DIR/Resources/Licenses/"* "$APP_BUNDLE/Contents/Resources/Licenses/"
 cp "$ROOT_DIR/THIRD_PARTY_LICENSES.md" "$APP_BUNDLE/Contents/Resources/Licenses/"
 cp "$ROOT_DIR/LICENSE" "$APP_BUNDLE/Contents/Resources/Licenses/LICENSE-ZJU-Connect-for-Mac-LGPL-3.0.txt"
 cp "$ICON_ICNS" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp "$ROOT_DIR/Resources/Icons/QiushiEagleMascot.jpeg" "$APP_BUNDLE/Contents/Resources/Icons/QiushiEagleMascot.jpeg"
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

@@ -413,7 +413,7 @@ public struct SettingsView: View {
                 )
 
                 HStack(spacing: 8) {
-                    TextField("例如 http://127.0.0.1:7897", text: $model.draft.dialDirectProxy)
+                    TextField("例如 http://127.0.0.1:7890", text: $model.draft.dialDirectProxy)
                         .font(AppTypography.mono)
                         .textFieldStyle(.roundedBorder)
                         .disabled(!model.draft.enableDialDirectProxy)
@@ -427,7 +427,7 @@ public struct SettingsView: View {
                             model.draft.enableDialDirectProxy = true
                             model.validationMessage = nil
                         } else {
-                            model.validationMessage = "未检测到正在运行的其他系统 HTTP 代理，请手动填写（如 http://127.0.0.1:7897）"
+                            model.validationMessage = "未检测到正在运行的其他系统 HTTP 代理，请手动填写（如 http://127.0.0.1:7890）"
                         }
                     } label: {
                         Label("自动检测", systemImage: "sparkle.magnifyingglass")
@@ -542,7 +542,7 @@ public struct SettingsView: View {
             let normalized = AppSettings.normalizeHTTPProxyURL(model.draft.dialDirectProxy)
             guard AppSettings.isValidHTTPProxyURL(normalized) else {
                 withAnimation(AppMotion.tabSwitch) { model.select(.proxyCoexistence) }
-                model.validationMessage = "上游代理格式无效，请填写 HTTP 代理地址（例如 http://127.0.0.1:7897）"
+                model.validationMessage = "上游代理格式无效，请填写 HTTP 代理地址（例如 http://127.0.0.1:7890）"
                 return
             }
             if let url = URL(string: normalized),

@@ -1,13 +1,13 @@
-# ZJU Connect for Mac (Apple Silicon 原生版)
+# ZJU Connect for Mac
 
-面向 **Apple Silicon (M 系列芯片)** macOS 的原生 SwiftUI / AppKit 浙江大学校园网客户端，功能对齐 [ZJU-Connect-for-Windows](https://github.com/Mythologyli/ZJU-Connect-for-Windows)。
+原生 SwiftUI / AppKit 浙江大学校园网 macOS 客户端（Apple Silicon / arm64），功能对齐 [ZJU-Connect-for-Windows](https://github.com/Mythologyli/ZJU-Connect-for-Windows)。
 
 ## 核心功能
 
 - **RVPN 模式（内置 `zju-connect` v1.3.1 `darwin-arm64`）**
   - 支持 `aTrust` / `EasyConnect` 协议及多种登录方式（上网账号 / IDC 运维账号 / INTL ID）
   - 本地 SOCKS5 / HTTP 代理 + 一键设置/清除 macOS 系统代理（自动配置绕过列表，支持自动备份并在断开/退出时还原原系统代理）
-  - **与 Clash 等代理工具共存（智能容错中继）**：支持配置非校网流量上游 HTTP 代理（如 `http://127.0.0.1:7897`）；内置本地智能中继，上游代理未运行或中途关闭时自动无缝回退为直连并弹窗提醒，重新启动后自动切回，断开或退出时自动还原原系统代理
+  - **与 Clash 等代理工具共存（智能容错中继）**：支持配置非校网流量上游 HTTP 代理（如 `http://127.0.0.1:7890`）；内置本地智能中继，上游代理未运行或中途关闭时自动无缝回退为直连并弹窗提醒，重新启动后自动切回，断开或退出时自动还原原系统代理
   - **TUN 全局代理模式**：支持自动设置路由与 DNS 劫持（连接时单次管理员授权，支持实时日志与验证码交互，断开无需重复输密码）
   - 完整交互式验证弹窗：短信验证码、图形点选验证码、图片字符验证码
   - TCP / UDP 端口转发规则管理
@@ -22,7 +22,7 @@
 - **原生 Apple Liquid Glass 体验**
   - 原生适配 macOS 26+ **Liquid Glass**（液态玻璃卡片、胶囊切换器与玻璃按钮），向下兼容 macOS 13–15 细腻毛玻璃材质
   - 紧凑主控制面板 + 可折叠彩色语法高亮日志抽屉（支持过滤与自动滚动锁定），隐藏标题栏融合窗口
-  - 菜单栏常驻与快捷操作、一键复制终端代理命令（`export http_proxy=...`）、macOS 系统设置风格侧边栏偏好页
+  - 菜单栏 7 状态自定义极简模板图标（未连接 / 认证中 / RVPN / 系统代理 / TUN / 网页认证 / L2TP）、一键复制终端代理命令（`export http_proxy=...`）、内置新手指南（含 SSH `ProxyCommand` 实用指引）与统一液态玻璃设置页
   - 密码安全保存于 **macOS Keychain**
   - 开机静默自启动（LaunchAgent `-s`）与启动后自动连接
   - 本机网络环境检测 + 二维码网络诊断（`diagnosis.myth.cx`）、单实例保护
@@ -38,7 +38,7 @@ swift test
 
 构建产物位于 `dist/`：
 - `dist/ZJU Connect for Mac.app`
-- `dist/ZJU-Connect-for-Mac-v1.0.0-arm64.dmg`
+- `dist/ZJU-Connect-for-Mac-v0.2.17-dev-arm64.dmg`
 
 ## 开源协议与致谢
 

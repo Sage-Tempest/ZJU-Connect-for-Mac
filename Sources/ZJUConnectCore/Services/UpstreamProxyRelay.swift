@@ -28,7 +28,7 @@ public struct ParsedProxyRequest: Equatable, Sendable {
 }
 
 /// A lightweight local HTTP proxy relay (`127.0.0.1:<ephemeral>`) placed between `zju-connect --dial-direct-proxy`
-/// and a user's upstream HTTP proxy (such as Clash `127.0.0.1:7897`).
+/// and a user's upstream HTTP proxy (such as Clash `127.0.0.1:7890`).
 ///
 /// - When the upstream proxy is reachable, requests are forwarded transparently to it.
 /// - When the upstream proxy is down or closed mid-session, requests seamlessly fall back to

@@ -211,23 +211,19 @@ public struct MainView: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 42, height: 42)
                     .shadow(color: AppDesign.accentBlue.opacity(0.18), radius: 4, y: 2)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text("ZJU Connect")
-                            .font(AppTypography.appTitle)
-                        Text("v\(AppState.appVersion)")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .liquidGlassCapsule()
-                    }
-                    Text("Apple Silicon 原生客户端")
-                        .font(AppTypography.badge)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("ZJU Connect for Mac")
+                        .font(AppTypography.appTitle)
+                        .lineLimit(1)
+                    Text("v\(AppState.appVersion)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .liquidGlassCapsule()
                 }
 
                 Spacer()

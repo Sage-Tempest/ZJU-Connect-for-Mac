@@ -133,10 +133,10 @@ public enum SystemProxyService {
         return httpEnabled || httpsEnabled || socksEnabled || pacEnabled
     }
 
-    /// Common local HTTP proxy ports used by Clash Verge / Mihomo / ClashX / Surge / v2rayA etc.
-    private static let commonLocalProxyPorts: [UInt16] = [7897, 7890, 7891, 1087, 6152, 20171]
+    /// Common local HTTP proxy ports used by Clash / Mihomo / Clash Verge / Surge / v2rayA etc.
+    private static let commonLocalProxyPorts: [UInt16] = [7890, 7897, 7891, 1087, 6152, 20171]
 
-    /// Detects an active non-ZJU-Connect HTTP proxy (e.g. Clash 127.0.0.1:7897) from:
+    /// Detects an active non-ZJU-Connect HTTP proxy (e.g. Clash 127.0.0.1:7890) from:
     /// 1. the saved pre-ZJUConnect snapshot,
     /// 2. the live macOS system proxy table, or
     /// 3. fast loopback probe on common local proxy ports (covers Clash TUN mode / no system proxy).

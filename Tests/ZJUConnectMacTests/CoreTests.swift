@@ -152,22 +152,22 @@ struct CoreTests {
 
     @Test("Upstream dial-direct-proxy normalization, validation, and CLI args")
     func dialDirectProxyFeature() {
-        #expect(AppSettings.normalizeHTTPProxyURL("127.0.0.1:7897") == "http://127.0.0.1:7897")
-        #expect(AppSettings.normalizeHTTPProxyURL("http://127.0.0.1:7897") == "http://127.0.0.1:7897")
-        #expect(AppSettings.isValidHTTPProxyURL("127.0.0.1:7897"))
-        #expect(AppSettings.isValidHTTPProxyURL("http://127.0.0.1:7897"))
-        #expect(!AppSettings.isValidHTTPProxyURL("socks5://127.0.0.1:7897"))
+        #expect(AppSettings.normalizeHTTPProxyURL("127.0.0.1:7890") == "http://127.0.0.1:7890")
+        #expect(AppSettings.normalizeHTTPProxyURL("http://127.0.0.1:7890") == "http://127.0.0.1:7890")
+        #expect(AppSettings.isValidHTTPProxyURL("127.0.0.1:7890"))
+        #expect(AppSettings.isValidHTTPProxyURL("http://127.0.0.1:7890"))
+        #expect(!AppSettings.isValidHTTPProxyURL("socks5://127.0.0.1:7890"))
         #expect(!AppSettings.isValidHTTPProxyURL("not-a-proxy"))
 
         let opts = ZjuConnectLaunchOptions(
             protocolName: "atrust",
             username: "u",
             password: "p",
-            dialDirectProxy: "http://127.0.0.1:7897"
+            dialDirectProxy: "http://127.0.0.1:7890"
         )
         let args = opts.buildArguments()
         #expect(args.contains("--dial-direct-proxy"))
-        #expect(args.contains("http://127.0.0.1:7897"))
+        #expect(args.contains("http://127.0.0.1:7890"))
     }
 
     @Test("System proxy output parsing and backward-compatible settings decode")
@@ -175,13 +175,13 @@ struct CoreTests {
         let block = """
         Enabled: Yes
         Server: 127.0.0.1
-        Port: 7897
+        Port: 7890
         Authenticated Proxy Enabled: 0
         """
         let parsed = SystemProxyService.parseProxyBlock(block)
         #expect(parsed.enabled == true)
         #expect(parsed.server == "127.0.0.1")
-        #expect(parsed.port == 7897)
+        #expect(parsed.port == 7890)
 
         let bypass = SystemProxyService.parseBypassDomains("localhost\n127.0.0.1\n*.local\n")
         #expect(bypass == ["localhost", "127.0.0.1", "*.local"])
@@ -754,22 +754,22 @@ struct CoreTests {
     @Test("SystemProxyService parses PAC block and decodes legacy ServiceProxyState without PAC fields")
     func pacParsingAndLegacyProxySnapshotDecode() throws {
         let pacOut = """
-        URL: http://127.0.0.1:7897/proxy.pac
+        URL: http://127.0.0.1:7890/proxy.pac
         Enabled: Yes
         """
         let pac = SystemProxyService.parseAutoProxyBlock(pacOut)
         #expect(pac.enabled == true)
-        #expect(pac.url == "http://127.0.0.1:7897/proxy.pac")
+        #expect(pac.url == "http://127.0.0.1:7890/proxy.pac")
 
         let offOut = "URL: (null)\nEnabled: No\n"
         #expect(SystemProxyService.parseAutoProxyBlock(offOut).enabled == false)
 
-        // Legacy v2.0.4 proxy_backup.json without autoProxyEnabled / autoProxyURL
+        // Legacy snapshot JSON without autoProxyEnabled / autoProxyURL
         let legacyJSON = """
-        {"serviceName":"Wi-Fi","httpEnabled":true,"httpServer":"127.0.0.1","httpPort":7897,"httpsEnabled":true,"httpsServer":"127.0.0.1","httpsPort":7897,"socksEnabled":false,"socksServer":"","socksPort":0,"bypassDomains":["localhost"]}
+        {"serviceName":"Wi-Fi","httpEnabled":true,"httpServer":"127.0.0.1","httpPort":7890,"httpsEnabled":true,"httpsServer":"127.0.0.1","httpsPort":7890,"socksEnabled":false,"socksServer":"","socksPort":0,"bypassDomains":["localhost"]}
         """
         let decoded = try JSONDecoder().decode(ServiceProxyState.self, from: Data(legacyJSON.utf8))
-        #expect(decoded.httpPort == 7897)
+        #expect(decoded.httpPort == 7890)
         #expect(decoded.autoProxyEnabled == false)
         #expect(decoded.autoProxyURL == "")
     }

@@ -137,6 +137,39 @@ public struct DiagnosisSheet: View {
     }
 }
 
+private struct QiushiEagleMascotView: View {
+    let size: CGFloat
+    let cornerRadius: CGFloat
+
+    private static let cachedImage: NSImage? = {
+        if let url = BinaryLocator.locateResource(subpath: "Icons/QiushiEagleMascot.jpeg"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return NSApp.applicationIconImage
+    }()
+
+    var body: some View {
+        Group {
+            if let img = Self.cachedImage {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                AppIconBadge(systemName: "network.badge.shield.half.filled", size: size, cornerRadius: cornerRadius)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.38), lineWidth: 1.2)
+        )
+        .shadow(color: AppDesign.accentBlue.opacity(0.22), radius: 6, y: 2)
+    }
+}
+
 public struct AboutSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -145,22 +178,23 @@ public struct AboutSheet: View {
             AmbientGlassBackdrop(tone: .idle)
 
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 54, height: 54)
-                        .shadow(color: AppDesign.accentBlue.opacity(0.20), radius: 5, y: 2)
+                HStack(spacing: 14) {
+                    QiushiEagleMascotView(size: 74, cornerRadius: 18)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("ZJU Connect for Mac v\(AppState.appVersion)")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("ZJU Connect for Mac")
                             .font(AppTypography.sheetTitle)
-                        Text("原生 Apple Silicon (M 系列芯片) SwiftUI 客户端 · LGPL-3.0")
+                        Text("v\(AppState.appVersion)")
+                            .font(AppTypography.mono)
+                            .foregroundStyle(AppDesign.accentBlue)
+                        Text("原生 macOS 浙大校园网客户端 · LGPL-3.0")
                             .font(AppTypography.caption)
                             .foregroundStyle(.secondary)
                     }
+                    Spacer()
                 }
+                .padding(12)
+                .adaptiveSurfaceCard(cornerRadius: 16)
 
                 VStack(alignment: .leading, spacing: 11) {
                     creditItem(
@@ -227,7 +261,7 @@ public struct AboutSheet: View {
 private enum GuideTopic: String, CaseIterable, Identifiable {
     case quickStart = "快速上手"
     case clash = "Clash 共存"
-    case tun = "TUN 全局"
+    case tun = "TUN 与终端"
     case campus = "网页与 L2TP"
 
     var id: String { rawValue }
@@ -246,6 +280,7 @@ private enum GuideTopic: String, CaseIterable, Identifiable {
 private final class GuideTopicModel: ObservableObject {
     @Published var topic: GuideTopic = .quickStart
     @Published var movingForward: Bool = true
+    @Published var copiedSshToast: Bool = false
 
     func select(_ next: GuideTopic) {
         let all = GuideTopic.allCases
@@ -272,11 +307,17 @@ public struct GuideSheet: View {
             AmbientGlassBackdrop(tone: .idle)
 
             VStack(alignment: .leading, spacing: 14) {
-                UnifiedSheetHeader(
-                    icon: "book.pages.fill",
-                    title: "使用指南与常见问题",
-                    subtitle: "随时可通过底部「指南」按钮或顶部「帮助 → 使用指南」再次打开"
-                )
+                HStack(spacing: 12) {
+                    QiushiEagleMascotView(size: 44, cornerRadius: 11)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("使用指南与常见问题")
+                            .font(AppTypography.sheetTitle)
+                        Text("随时可通过底部「指南」按钮或顶部「帮助 → 使用指南」再次打开")
+                            .font(AppTypography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
 
             // Topic Switcher Capsule with Sliding Indicator
             HStack(spacing: 4) {
@@ -336,7 +377,7 @@ public struct GuideSheet: View {
                             guideCard(
                                 step: "1",
                                 title: "开启上游 HTTP 代理串联",
-                                body: "打开「设置」→「代理共存」，勾选「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入 Clash 的混合端口，如 http://127.0.0.1:7897），点击「应用」后重连 RVPN。"
+                                body: "打开「设置」→「代理共存」，勾选「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入 Clash 的混合端口，如 http://127.0.0.1:7890），点击「应用」后重连 RVPN。"
                             )
                             guideCard(
                                 step: "2",
@@ -351,19 +392,15 @@ public struct GuideSheet: View {
                         case .tun:
                             guideCard(
                                 step: "1",
-                                title: "什么时候使用 TUN 全局模式？",
-                                body: "如果你需要让不支持 HTTP/SOCKS5 系统代理的软件（如数据库客户端、游戏、终端直连校内 IP 或内网开发工具）也能直接访问校内网，可以勾选主界面的「TUN 全局模式」。"
+                                title: "TUN 全局模式：终端 / SSH / 数据库零配置直通",
+                                body: "勾选主界面的「TUN 全局模式」连接后，校内网段路由会自动写入系统内核。无需任何环境变量或代理配置，终端 ssh / scp / ping、数据库客户端与开发工具均可直接访问校内 IP（连接时需一次管理员授权，断开自动清理）。"
                             )
                             guideCard(
                                 step: "2",
-                                title: "权限与断开说明",
-                                body: "开启 TUN 模式创建虚拟网卡和系统路由需要管理员权限：连接时会弹出一次 macOS 授权窗口（支持 Touch ID），断开或退出时会自动清理，无需二次输入密码。"
+                                title: "普通模式下终端代理（curl / git / pip / brew）",
+                                body: "不开 TUN 时，点主界面「复制终端代理命令」在 zsh 执行 export http_proxy/https_proxy/all_proxy 即可让 curl、git、pip 等走校内代理。注意：ping（ICMP）不支持 HTTP/SOCKS5 代理，OpenSSH 也不会读取这些环境变量。"
                             )
-                            guideCard(
-                                step: "3",
-                                title: "终端代理快捷命令",
-                                body: "若不开 TUN 模式、只希望终端临时走校内网，可直接点主界面底部或菜单栏的「复制终端代理」，在 Terminal 粘贴执行即可。"
-                            )
+                            sshConfigGuideCard()
                         case .campus:
                             guideCard(
                                 step: "1",
@@ -438,6 +475,74 @@ public struct GuideSheet: View {
                     .lineSpacing(3)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .adaptiveSurfaceCard(cornerRadius: 14)
+    }
+
+    private func sshConfigGuideCard() -> some View {
+        let socksPort = appState.settings.socks5Port
+        let snippet = """
+        Host lab-server
+            HostName 10.x.x.x
+            Port 22
+            User your_username
+            ProxyCommand sh -c 'nc -z 127.0.0.1 \(socksPort) 2>/dev/null && exec nc -X 5 -x 127.0.0.1:\(socksPort) %h %p || exec nc %h %p'
+        """
+
+        return HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(AppDesign.accentBlue.opacity(0.16))
+                    .frame(width: 24, height: 24)
+                Text("3")
+                    .font(AppTypography.captionMedium)
+                    .foregroundStyle(AppDesign.accentBlue)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("普通模式下让 SSH / VS Code 走校内代理")
+                        .font(AppTypography.sectionTitle)
+                    Spacer()
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(snippet, forType: .string)
+                        withAnimation(AppMotion.quickFeedback) {
+                            model.copiedSshToast = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            withAnimation(AppMotion.quickFeedback) {
+                                model.copiedSshToast = false
+                            }
+                        }
+                    } label: {
+                        Label(
+                            model.copiedSshToast ? "已复制示例" : "复制配置示例",
+                            systemImage: model.copiedSshToast ? "checkmark.circle.fill" : "doc.on.doc"
+                        )
+                    }
+                    .buttonStyle(
+                        UniformCompactPillButtonStyle(
+                            isActive: model.copiedSshToast,
+                            accent: AppDesign.successGreen
+                        )
+                    )
+                }
+
+                Text("在 ~/.ssh/config 中添加 ProxyCommand（自动识别：RVPN 开着走 SOCKS5 :\(socksPort)，在校内没开 RVPN 自动直连）：")
+                    .font(AppTypography.body)
+                    .lineSpacing(2.5)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(snippet)
+                    .font(AppTypography.monoLog)
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             Spacer(minLength: 0)
         }
