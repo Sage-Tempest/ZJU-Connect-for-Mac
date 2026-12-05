@@ -1,7 +1,29 @@
+# SwiftPM & Xcode
 .build/
 .swiftpm/
-dist/
-.DS_Store
 *.xcodeproj
+*.xcworkspace
+xcuserdata/
+*.xcuserstate
+DerivedData/
+
+# Build outputs & upstream binaries (downloaded & SHA256-verified via Scripts/fetch_binaries.sh)
+dist/
+*.dmg
+*.app/
 Resources/Binaries/*
 !Resources/Binaries/.gitkeep
+
+# Runtime & personal artifacts (never commit profiles, logs, or session files)
+*.mobileconfig
+*.log
+client_data.json
+graph_code.jpg
+proxy_backup.json
+
+# macOS & Editor metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+.vscode/
+.idea/

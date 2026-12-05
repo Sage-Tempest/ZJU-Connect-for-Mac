@@ -176,9 +176,15 @@ public struct AboutSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("ZJU Connect for Mac")
                         .font(AppTypography.sheetTitle)
-                    Text("v\(AppState.appVersion)")
-                        .font(AppTypography.mono)
-                        .foregroundStyle(AppDesign.accentBlue)
+                    HStack(spacing: 8) {
+                        Text("v\(AppState.appVersion)")
+                            .font(AppTypography.mono)
+                            .foregroundStyle(AppDesign.accentBlue)
+                        if let repoURL = URL(string: "https://github.com/YQYANG2233/ZJU-Connect-for-Mac") {
+                            Link("GitHub 仓库", destination: repoURL)
+                                .font(AppTypography.captionMedium)
+                        }
+                    }
                     Text("原生 macOS 浙大校园网客户端 · LGPL-3.0")
                         .font(AppTypography.caption)
                         .foregroundStyle(.secondary)
