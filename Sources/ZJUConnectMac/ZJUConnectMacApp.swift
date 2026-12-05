@@ -5,95 +5,16 @@ import Darwin
 import ZJUConnectCore
 
 @main
-struct ZJUConnectMacApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+@MainActor
+enum ZJUConnectMacLauncher {
+    // Strong retention so NSApplication.delegate (which is weak) stays alive for the entire app lifetime.
+    private static let appDelegate = AppDelegate()
 
-    var body: some Scene {
-        Window("ZJU Connect for Mac", id: "main") {
-            MainView(appState: appDelegate.appState)
-                .onAppear {
-                    appDelegate.configureMainWindowIfNeeded()
-                }
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 424, height: 616)
-        .commands {
-            CommandGroup(replacing: .appInfo) {
-                Button("关于 ZJU Connect for Mac") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.presentAbout()
-                }
-            }
-            CommandGroup(replacing: .appSettings) {
-                Button("设置...") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.presentSettings()
-                }
-                .keyboardShortcut(",", modifiers: .command)
-            }
-            CommandGroup(after: .newItem) {
-                Button("切换运行日志面板") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.toggleLogDrawer()
-                }
-                .keyboardShortcut("l", modifiers: .command)
-
-                Button("复制终端代理命令") {
-                    appDelegate.appState.copyTerminalProxyCommand()
-                }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-
-                Divider()
-
-                Button("导出日志...") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.exportLogs()
-                }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-            }
-            CommandMenu("高级") {
-                Button("创建 L2TP VPN...") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.showCreateL2tpConfirm = true
-                }
-                .disabled(appDelegate.appState.isL2tpConnected || appDelegate.appState.isBusy)
-
-                Menu("静态路由") {
-                    Button("设置静态路由...") {
-                        appDelegate.showMainWindow()
-                        Task { await appDelegate.appState.requestSetStaticRoutes() }
-                    }
-                    .disabled(appDelegate.appState.isBusy)
-
-                    Button("删除静态路由...") {
-                        appDelegate.showMainWindow()
-                        appDelegate.appState.showDeleteRouteConfirm = true
-                    }
-                    .disabled(appDelegate.appState.isBusy)
-                }
-            }
-            CommandGroup(replacing: .help) {
-                Button("使用指南...") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.presentGuide()
-                }
-                .keyboardShortcut("/", modifiers: [.command, .shift])
-
-                Button("网络诊断") {
-                    appDelegate.showMainWindow()
-                    Task { await appDelegate.appState.runNetworkDiagnosis() }
-                }
-                Button("清除系统代理") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.showClearProxyConfirm = true
-                }
-                Divider()
-                Button("关于本软件") {
-                    appDelegate.showMainWindow()
-                    appDelegate.appState.presentAbout()
-                }
-            }
-        }
+    static func main() {
+        signal(SIGPIPE, SIG_IGN)
+        let app = NSApplication.shared
+        app.delegate = appDelegate
+        app.run()
     }
 }
 
@@ -103,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     let appState = AppState()
     private var statusItem: NSStatusItem?
-    private weak var mainWindow: NSWindow?
+    private var mainWindow: NSWindow?
     private var isAnimatingDrawer = false
 
     // Exact integer multiples of 53 : 77 (zero floating-point rounding drift at min/max!)
@@ -122,9 +43,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var isQuitting = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // Ignore SIGPIPE globally on macOS so writing to a closed subprocess pipe/FIFO
-        // (e.g. during rapid disconnect or challenge cancel) never terminates the GUI app.
-        signal(SIGPIPE, SIG_IGN)
         shouldStartMinimized = ProcessInfo.processInfo.arguments.contains("-s")
 
         // Enforce single instance
@@ -142,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        setupMainMenu()
+        setupMainWindow()
         setupStatusBarItem()
 
         appState.onStatusChanged = { [weak self] in
@@ -172,42 +92,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        if shouldStartMinimized {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                for window in NSApp.windows where window.title.contains("ZJU Connect") {
-                    window.orderOut(nil)
-                }
-            }
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
+        if !shouldStartMinimized {
+            showMainWindow()
         }
     }
 
-    func configureMainWindowIfNeeded() {
-        guard mainWindow == nil else { return }
-        if let window = NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) {
-            mainWindow = window
-            window.delegate = self
-            window.title = "ZJU Connect for Mac v\(AppState.appVersion)"
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.backgroundColor = .windowBackgroundColor
-            window.styleMask.insert([.fullSizeContentView, .resizable])
-            // Disable Full-Screen and green-button Zoom/Tiling permanently for this utility app
-            window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
-            window.standardWindowButton(.zoomButton)?.isEnabled = false
-            window.isMovableByWindowBackground = true
-            applyWindowConstraints(expanded: appState.showLogDrawer, window: window)
-            if shouldStartMinimized {
-                window.orderOut(nil)
-            }
-        }
+    // MARK: - AppKit-Owned NSWindow (Single Source of Truth — Zero SwiftUI Tug-of-War)
+
+    private func setupMainWindow() {
+        let hostingController = NSHostingController(rootView: MainView(appState: appState))
+        // CRITICAL: Disable SwiftUI -> NSWindow sizing feedback so SwiftUI NEVER overwrites
+        // contentMinSize / contentMaxSize / contentAspectRatio or fights NSAnimationContext!
+        hostingController.sizingOptions = []
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: baseCompactSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hostingController
+        window.delegate = self
+        window.title = "ZJU Connect for Mac v\(AppState.appVersion)"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = .windowBackgroundColor
+        window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+
+        applyWindowConstraints(expanded: appState.showLogDrawer, window: window)
+        window.setContentSize(baseCompactSize)
+        window.center()
+
+        self.mainWindow = window
     }
 
     private func applyWindowConstraints(expanded: Bool, window: NSWindow) {
         window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
         window.standardWindowButton(.zoomButton)?.isEnabled = false
-        window.styleMask.insert(.resizable)
 
         if expanded {
             window.contentResizeIncrements = NSSize(width: 1, height: 1)
@@ -222,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func animateLogDrawer(open: Bool) {
         guard !isAnimatingDrawer else { return }
-        guard let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) else {
+        guard let window = mainWindow else {
             appState.showLogDrawer = open
             return
         }
@@ -230,15 +154,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let currentFrame = window.frame
         let currentContentSize = window.contentRect(forFrameRect: currentFrame).size
         isAnimatingDrawer = true
-        appState.isAnimatingLogDrawer = true
 
         if open {
-            // Save user's compact proportional size
             if currentContentSize.width < expandedMinSize.width {
                 lastCompactSize = currentContentSize
             }
 
-            // Temporarily allow full animation span before expanding
+            // Relax constraints cleanly during animation; SwiftUI will NOT fight us because sizingOptions == []!
             window.contentResizeIncrements = NSSize(width: 1, height: 1)
             window.contentMinSize = compactMinSize
             window.contentMaxSize = expandedMaxSize
@@ -276,18 +198,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }, completionHandler: { [weak self] in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.appState.isAnimatingLogDrawer = false
                     self.applyWindowConstraints(expanded: true, window: window)
                     self.isAnimatingDrawer = false
                 }
             })
         } else {
-            // Save user's expanded log size
             if currentContentSize.width >= expandedMinSize.width {
                 lastExpandedSize = currentContentSize
             }
 
-            // Compute exact 53:77 compact target size (snapped cleanly to avoid any post-animation adjustment)
             let clampedW = min(compactMaxSize.width, max(compactMinSize.width, lastCompactSize.width))
             let exactH = min(compactMaxSize.height, max(compactMinSize.height, (clampedW * aspectUnitH / aspectUnitW).rounded()))
             let exactW = min(compactMaxSize.width, max(compactMinSize.width, (exactH * aspectUnitW / aspectUnitH).rounded()))
@@ -299,13 +218,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let finalFrame = NSRect(x: currentFrame.origin.x, y: originY, width: targetFrame.width, height: targetFrame.height)
 
-            // Temporarily allow shrinking below expandedMinSize without engaging aspectRatio mid-animation
             window.contentResizeIncrements = NSSize(width: 1, height: 1)
             window.contentMinSize = compactMinSize
             window.contentMaxSize = expandedMaxSize
 
-            // Glide the window smoothly shut while the right drawer clips away cleanly,
-            // THEN switch to compact proportional mode at the exact final frame (zero jump/bounce!).
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.22
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -314,32 +230,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 Task { @MainActor in
                     guard let self else { return }
                     self.appState.showLogDrawer = false
-                    self.appState.isAnimatingLogDrawer = false
                     self.applyWindowConstraints(expanded: false, window: window)
                     self.isAnimatingDrawer = false
                 }
             })
         }
-    }
-
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        guard sender === mainWindow, !isAnimatingDrawer else { return frameSize }
-        if appState.showLogDrawer {
-            return NSSize(
-                width: min(expandedMaxSize.width, max(expandedMinSize.width, frameSize.width)),
-                height: min(expandedMaxSize.height, max(expandedMinSize.height, frameSize.height))
-            )
-        } else {
-            let clampedW = min(compactMaxSize.width, max(compactMinSize.width, frameSize.width))
-            let exactH = min(compactMaxSize.height, max(compactMinSize.height, (clampedW * aspectUnitH / aspectUnitW).rounded()))
-            let exactW = min(compactMaxSize.width, max(compactMinSize.width, (exactH * aspectUnitW / aspectUnitH).rounded()))
-            return NSSize(width: exactW, height: exactH)
-        }
-    }
-
-    func windowDidBecomeMain(_ notification: Notification) {
-        guard let window = mainWindow, !isAnimatingDrawer else { return }
-        applyWindowConstraints(expanded: appState.showLogDrawer, window: window)
     }
 
     func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
@@ -364,8 +259,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showMainWindow() {
-        configureMainWindowIfNeeded()
-        if let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) {
+        if mainWindow == nil {
+            setupMainWindow()
+        }
+        if let window = mainWindow {
             if window.isMiniaturized {
                 window.deminiaturize(nil)
             }
@@ -373,6 +270,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.orderFrontRegardless()
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - Native macOS Main Menu
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 1. App Menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(makeMenuItem("关于 ZJU Connect for Mac", action: #selector(menuOpenAbout)))
+        appMenu.addItem(.separator())
+        appMenu.addItem(makeMenuItem("设置...", action: #selector(menuOpenSettings), key: ","))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "隐藏 ZJU Connect", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        let hideOthers = NSMenuItem(title: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(NSMenuItem(title: "显示全部", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        appMenu.addItem(makeMenuItem("退出 ZJU Connect", action: #selector(menuQuit), key: "q"))
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // 2. File / Actions Menu
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "操作")
+        fileMenu.addItem(makeMenuItem("切换运行日志面板", action: #selector(menuToggleLogDrawer), key: "l"))
+        fileMenu.addItem(makeMenuItem("复制终端代理命令", action: #selector(menuCopyTerminalProxy), key: "c", modifiers: [.command, .shift]))
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(makeMenuItem("导出日志...", action: #selector(menuExportLogs), key: "e", modifiers: [.command, .shift]))
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(NSMenuItem(title: "隐藏主窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // 3. Standard Edit Menu (ensures Cmd+C / Cmd+V / Cmd+A / Cmd+Z work in all text inputs)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(NSMenuItem(title: "撤销", action: Selector(("undo:")), keyEquivalent: "z"))
+        editMenu.addItem(NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "Z"))
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // 4. Advanced Menu
+        let advMenuItem = NSMenuItem()
+        let advMenu = NSMenu(title: "高级")
+        advMenu.addItem(makeMenuItem("创建 L2TP VPN...", action: #selector(menuCreateL2tp)))
+        let routeSubItem = NSMenuItem(title: "静态路由", action: nil, keyEquivalent: "")
+        let routeMenu = NSMenu(title: "静态路由")
+        routeMenu.addItem(makeMenuItem("设置静态路由...", action: #selector(menuSetStaticRoutes)))
+        routeMenu.addItem(makeMenuItem("删除静态路由...", action: #selector(menuDeleteStaticRoutes)))
+        routeSubItem.submenu = routeMenu
+        advMenu.addItem(routeSubItem)
+        advMenuItem.submenu = advMenu
+        mainMenu.addItem(advMenuItem)
+
+        // 5. Help Menu
+        let helpMenuItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "帮助")
+        helpMenu.addItem(makeMenuItem("使用指南...", action: #selector(menuOpenGuide), key: "/", modifiers: [.command, .shift]))
+        helpMenu.addItem(makeMenuItem("网络诊断", action: #selector(menuOpenDiagnosis)))
+        helpMenu.addItem(makeMenuItem("清除系统代理", action: #selector(menuClearSystemProxy)))
+        helpMenu.addItem(.separator())
+        helpMenu.addItem(makeMenuItem("关于本软件", action: #selector(menuOpenAbout)))
+        helpMenuItem.submenu = helpMenu
+        mainMenu.addItem(helpMenuItem)
+
+        NSApp.mainMenu = mainMenu
+        NSApp.helpMenu = helpMenu
+    }
+
+    private func makeMenuItem(
+        _ title: String,
+        action: Selector,
+        key: String = "",
+        modifiers: NSEvent.ModifierFlags = [.command]
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        if !key.isEmpty {
+            item.keyEquivalentModifierMask = modifiers
+        }
+        return item
     }
 
     // MARK: - Menu Bar Status Item
@@ -434,27 +420,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let showItem = NSMenuItem(title: "显示主窗口", action: #selector(menuShowWindow), keyEquivalent: "")
-        showItem.target = self
-        menu.addItem(showItem)
-
-        let settingsItem = NSMenuItem(title: "设置...", action: #selector(menuOpenSettings), keyEquivalent: "")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
-        let guideItem = NSMenuItem(title: "使用指南...", action: #selector(menuOpenGuide), keyEquivalent: "")
-        guideItem.target = self
-        menu.addItem(guideItem)
-
-        let diagItem = NSMenuItem(title: "网络诊断", action: #selector(menuOpenDiagnosis), keyEquivalent: "")
-        diagItem.target = self
-        menu.addItem(diagItem)
+        menu.addItem(makeMenuItem("显示主窗口", action: #selector(menuShowWindow)))
+        menu.addItem(makeMenuItem("设置...", action: #selector(menuOpenSettings)))
+        menu.addItem(makeMenuItem("使用指南...", action: #selector(menuOpenGuide)))
+        menu.addItem(makeMenuItem("网络诊断", action: #selector(menuOpenDiagnosis)))
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 ZJU Connect", action: #selector(menuQuit), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
+        menu.addItem(makeMenuItem("退出 ZJU Connect", action: #selector(menuQuit), key: "q"))
 
         item.menu = menu
     }
@@ -473,9 +446,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appState.presentGuide()
     }
 
+    @objc private func menuOpenAbout() {
+        showMainWindow()
+        appState.presentAbout()
+    }
+
     @objc private func menuOpenDiagnosis() {
         showMainWindow()
         Task { await appState.runNetworkDiagnosis() }
+    }
+
+    @objc private func menuToggleLogDrawer() {
+        showMainWindow()
+        appState.toggleLogDrawer()
+    }
+
+    @objc private func menuExportLogs() {
+        showMainWindow()
+        appState.exportLogs()
+    }
+
+    @objc private func menuCreateL2tp() {
+        guard !appState.isL2tpConnected && !appState.isBusy else { return }
+        showMainWindow()
+        appState.showCreateL2tpConfirm = true
+    }
+
+    @objc private func menuSetStaticRoutes() {
+        guard !appState.isBusy else { return }
+        showMainWindow()
+        Task { await appState.requestSetStaticRoutes() }
+    }
+
+    @objc private func menuDeleteStaticRoutes() {
+        guard !appState.isBusy else { return }
+        showMainWindow()
+        appState.showDeleteRouteConfirm = true
+    }
+
+    @objc private func menuClearSystemProxy() {
+        showMainWindow()
+        appState.showClearProxyConfirm = true
     }
 
     @objc private func menuTogglePrimary() {
