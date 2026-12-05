@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "0.2.19-dev"
+    public static let appVersion = "0.2.20-dev"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -146,8 +146,20 @@ public final class AppState: ObservableObject {
         !settings.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
     }
 
+    public var isActiveRvpnTunMode: Bool {
+        isRvpnConnected ? activeRvpnTunMode : settings.tunMode
+    }
+
+    public var activeHttpPort: Int {
+        isRvpnConnected ? activeRvpnHttpPort : settings.httpPort
+    }
+
+    public var activeSocks5Port: Int {
+        isRvpnConnected ? activeRvpnSocks5Port : settings.socks5Port
+    }
+
     public var terminalProxyExportCommand: String {
-        "export http_proxy=http://127.0.0.1:\(settings.httpPort) https_proxy=http://127.0.0.1:\(settings.httpPort) all_proxy=socks5://127.0.0.1:\(settings.socks5Port)"
+        "export http_proxy=http://127.0.0.1:\(activeHttpPort) https_proxy=http://127.0.0.1:\(activeHttpPort) all_proxy=socks5://127.0.0.1:\(activeSocks5Port)"
     }
 
     public func copyTerminalProxyCommand() {
@@ -184,7 +196,7 @@ public final class AppState: ObservableObject {
                 if !isRvpnReady {
                     return "RVPN 登录中..."
                 }
-                if settings.tunMode {
+                if isActiveRvpnTunMode {
                     return "RVPN 已连接 (TUN 模式)"
                 }
                 return isSystemProxySet ? "RVPN 已连接 · 系统代理已开启" : "RVPN 已连接"

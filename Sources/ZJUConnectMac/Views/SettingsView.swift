@@ -207,7 +207,7 @@ public struct SettingsView: View {
                 }
             }
 
-            Divider().opacity(0.32)
+            SubtleDivider()
 
             content()
         }
@@ -291,7 +291,7 @@ public struct SettingsView: View {
                     subtitle: "登录 macOS 时自动在菜单栏后台启动",
                     isOn: $model.draft.autoStart
                 )
-                Divider().opacity(0.28)
+                SubtleDivider()
                 toggleRow(
                     "启动后自动连接",
                     subtitle: "打开应用时自动按上次模式建立连接",
@@ -330,7 +330,7 @@ public struct SettingsView: View {
                         .textFieldStyle(.roundedBorder)
                 }
 
-                Divider().opacity(0.28)
+                SubtleDivider()
 
                 HStack(spacing: 16) {
                     portInputField(label: "服务器端口", value: $model.draft.serverPort)
@@ -345,19 +345,19 @@ public struct SettingsView: View {
 
             settingsCard(title: "连接与高级选项") {
                 toggleRow("连接就绪后自动接管系统代理", isOn: $model.draft.autoSetProxy)
-                Divider().opacity(0.24)
+                SubtleDivider()
                 toggleRow("自动选择最佳线路", isOn: $model.draft.multiLine)
-                Divider().opacity(0.24)
+                SubtleDivider()
                 toggleRow("断线自动重连", isOn: $model.draft.rvpnAutoReconnect)
-                Divider().opacity(0.24)
+                SubtleDivider()
                 toggleRow("自动设置路由（TUN 模式）", isOn: $model.draft.autoAddRoute)
-                Divider().opacity(0.24)
+                SubtleDivider()
                 toggleRow("DNS 劫持（TUN 模式）", isOn: $model.draft.hijackDns)
-                Divider().opacity(0.24)
+                SubtleDivider()
                 toggleRow("代理全部流量（仅调试用）", isOn: $model.draft.proxyAll)
-                Divider().opacity(0.24)
+                SubtleDivider()
                 toggleRow("调试模式", isOn: $model.draft.debugMode)
-                Divider().opacity(0.24)
+                SubtleDivider()
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {

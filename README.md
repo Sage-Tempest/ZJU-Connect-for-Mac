@@ -22,7 +22,7 @@
 - **原生 Apple Liquid Glass 体验**
   - 原生适配 macOS 26+ **Liquid Glass**（液态玻璃卡片、胶囊切换器与玻璃按钮），向下兼容 macOS 13–15 细腻毛玻璃材质
   - 紧凑主控制面板 + 可折叠彩色语法高亮日志抽屉（支持过滤与自动滚动锁定），隐藏标题栏融合窗口
-  - 菜单栏 7 状态自定义极简模板图标（未连接 / 认证中 / RVPN / 系统代理 / TUN / 网页认证 / L2TP）、一键复制终端代理命令（`export http_proxy=...`）、内置新手指南（含 SSH `ProxyCommand` 实用指引）与统一液态玻璃设置页
+  - 菜单栏 7 状态自定义极简「求是鹰翼盾」模板图标（未连接 / 认证中 / RVPN / 系统代理 / TUN / 网页认证 / L2TP）、一键复制终端代理命令（`export http_proxy=...`）、内置新手指南（含临时 SSH 命令与 `~/.ssh/config` 自动分流指引）与统一液态玻璃设置页
   - 密码安全保存于 **macOS Keychain**
   - 开机静默自启动（LaunchAgent `-s`）与启动后自动连接
   - 本机网络环境检测 + 二维码网络诊断（`diagnosis.myth.cx`）、单实例保护
@@ -38,7 +38,7 @@ swift test
 
 构建产物位于 `dist/`：
 - `dist/ZJU Connect for Mac.app`
-- `dist/ZJU-Connect-for-Mac-v0.2.19-dev-arm64.dmg`
+- `dist/ZJU-Connect-for-Mac-v0.2.20-dev-arm64.dmg`
 
 ## 开源协议与致谢
 

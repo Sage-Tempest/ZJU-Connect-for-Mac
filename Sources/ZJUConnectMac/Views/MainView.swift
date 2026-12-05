@@ -489,7 +489,7 @@ public struct MainView: View {
                     .foregroundStyle(d.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
             }
 
-            Divider().opacity(0.32)
+            SubtleDivider()
 
             VStack(spacing: 6) {
                 infoRow(label: "当前网络", value: networkEnvironmentBadge)
@@ -498,7 +498,7 @@ public struct MainView: View {
                 infoRow(
                     label: "系统代理状态",
                     value: appState.isSystemProxySet
-                        ? "由本应用接管 (:\(appState.settings.httpPort))"
+                        ? "由本应用接管 (:\(appState.activeHttpPort))"
                         : (d.isProxyEnabled ? "由其他应用接管" : "未开启")
                 )
             }
@@ -594,7 +594,7 @@ public struct MainView: View {
                 )
                 infoRow(
                     label: "本地代理端口",
-                    value: "SOCKS5 :\(appState.settings.socks5Port)  HTTP :\(appState.settings.httpPort)"
+                    value: "SOCKS5 :\(appState.activeSocks5Port)  HTTP :\(appState.activeHttpPort)"
                 )
 
                 HStack {
@@ -675,7 +675,7 @@ public struct MainView: View {
                     .foregroundStyle(ok ? AppDesign.successGreen : AppDesign.warningAmber)
             }
 
-            Divider().opacity(0.35)
+            SubtleDivider()
 
             HStack(spacing: 8) {
                 Button {
@@ -895,6 +895,7 @@ private struct LogDrawerView: View {
                                 if active {
                                     Capsule()
                                         .fill(AppDesign.accentBlue)
+                                        .shadow(color: AppDesign.accentBlue.opacity(0.28), radius: 4, y: 1)
                                         .matchedGeometryEffect(id: "activeLogFilter", in: filterPillNamespace)
                                 }
                             }
