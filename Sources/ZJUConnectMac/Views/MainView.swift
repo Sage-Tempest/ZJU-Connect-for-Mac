@@ -290,6 +290,44 @@ public struct MainView: View {
                 .transition(AppMotion.subtleRise)
             }
 
+            // Floating Mode Switcher with Smooth Sliding Capsule (controls both Hero CTA and options below)
+            HStack(spacing: 4) {
+                ForEach(WorkMode.allCases) { item in
+                    let isSelected = appState.mode == item
+                    Button {
+                        guard item != appState.mode else { return }
+                        Task {
+                            await appState.switchMode(to: item)
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: modeIcon(item))
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(item.rawValue)
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .foregroundStyle(isSelected ? .white : .secondary)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(AppDesign.accentBlue)
+                                    .shadow(color: AppDesign.accentBlue.opacity(0.28), radius: 4, y: 1)
+                                    .matchedGeometryEffect(id: "activeModePill", in: modePillNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(appState.modeSelectionDisabled)
+                }
+            }
+            .padding(4)
+            .liquidGlassCapsule()
+            .animation(AppMotion.tabSwitch, value: appState.mode)
+            .opacity(appState.modeSelectionDisabled ? 0.65 : 1.0)
+
             // Hero Connection Status + Primary CTA Card
             VStack(spacing: 14) {
                 HStack(spacing: 12) {
@@ -339,44 +377,6 @@ public struct MainView: View {
             .padding(16)
             .liquidGlassCard(cornerRadius: 20, tint: heroCardTint)
             .animation(AppMotion.contentFade, value: isPrimaryActive)
-
-            // Floating Mode Switcher with Smooth Sliding Capsule
-            HStack(spacing: 4) {
-                ForEach(WorkMode.allCases) { item in
-                    let isSelected = appState.mode == item
-                    Button {
-                        guard item != appState.mode else { return }
-                        Task {
-                            await appState.switchMode(to: item)
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: modeIcon(item))
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(item.rawValue)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .foregroundStyle(isSelected ? .white : .secondary)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(AppDesign.accentBlue)
-                                    .shadow(color: AppDesign.accentBlue.opacity(0.28), radius: 4, y: 1)
-                                    .matchedGeometryEffect(id: "activeModePill", in: modePillNamespace)
-                            }
-                        }
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(appState.modeSelectionDisabled)
-                }
-            }
-            .padding(4)
-            .liquidGlassCapsule()
-            .animation(AppMotion.tabSwitch, value: appState.mode)
-            .opacity(appState.modeSelectionDisabled ? 0.65 : 1.0)
 
             // Mode-Specific Content Card (Apple HIG: clean adaptive surface avoids Glass-on-Glass)
             ZStack {
