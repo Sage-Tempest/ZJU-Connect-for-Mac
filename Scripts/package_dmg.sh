@@ -65,7 +65,7 @@ cp "$ROOT_DIR/Resources/Licenses/"* "$APP_BUNDLE/Contents/Resources/Licenses/"
 cp "$ROOT_DIR/THIRD_PARTY_LICENSES.md" "$APP_BUNDLE/Contents/Resources/Licenses/"
 cp "$ROOT_DIR/LICENSE" "$APP_BUNDLE/Contents/Resources/Licenses/LICENSE-ZJU-Connect-for-Mac-LGPL-3.0.txt"
 cp "$ICON_ICNS" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-cp "$ROOT_DIR/Resources/Icons/QiushiEagleMascot.jpeg" "$APP_BUNDLE/Contents/Resources/Icons/QiushiEagleMascot.jpeg"
+cp "$ROOT_DIR/Resources/Icons/EagleMascot.jpeg" "$APP_BUNDLE/Contents/Resources/Icons/EagleMascot.jpeg"
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

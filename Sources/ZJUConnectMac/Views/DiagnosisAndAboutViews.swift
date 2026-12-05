@@ -132,12 +132,12 @@ public struct DiagnosisSheet: View {
     }
 }
 
-private struct QiushiEagleMascotView: View {
+private struct EagleMascotView: View {
     let size: CGFloat
     let cornerRadius: CGFloat
 
     private static let cachedImage: NSImage? = {
-        if let url = BinaryLocator.locateResource(subpath: "Icons/QiushiEagleMascot.jpeg"),
+        if let url = BinaryLocator.locateResource(subpath: "Icons/EagleMascot.jpeg"),
            let img = NSImage(contentsOf: url) {
             return img
         }
@@ -171,7 +171,7 @@ public struct AboutSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
-                QiushiEagleMascotView(size: 74, cornerRadius: 18)
+                EagleMascotView(size: 74, cornerRadius: 18)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("ZJU Connect for Mac")
@@ -328,7 +328,7 @@ public struct GuideSheet: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
-                    QiushiEagleMascotView(size: 44, cornerRadius: 11)
+                    EagleMascotView(size: 44, cornerRadius: 11)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("使用指南与常见问题")
                             .font(AppTypography.sheetTitle)

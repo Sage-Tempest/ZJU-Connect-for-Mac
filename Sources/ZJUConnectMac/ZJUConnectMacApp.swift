@@ -562,8 +562,8 @@ private enum StatusBarVisualState: Hashable {
 }
 
 /// Renders crisp Retina-sharp Apple HIG template menu bar icons (24-30 x 18 pt) derived from the
-/// ZJU Qiushi Eagle Girl app icon: a minimalist eagle-winged VPN shield with Wi-Fi/lock motif,
-/// Qiushi 4-point star accent, and distinct P / T / W / L mode badges.
+/// eagle mascot app icon: a minimalist winged VPN shield with Wi-Fi/lock motif,
+/// 4-point star accent, and distinct P / T / W / L mode badges.
 @MainActor
 private enum StatusBarIconRenderer {
     private static var cache: [StatusBarVisualState: NSImage] = [:]
@@ -580,7 +580,7 @@ private enum StatusBarIconRenderer {
             let isFilled = (state != .idle && state != .connecting)
             let cx: CGFloat = (state == .idle) ? (width / 2.0) : 9.2
 
-            // 1. Sleek layered Qiushi Eagle Wings flanking the upper shield (2 curved tapered feathers per side)
+            // 1. Sleek layered wings flanking the upper shield (2 curved tapered feathers per side)
             func makeWingPath(side: CGFloat) -> NSBezierPath {
                 let wing = NSBezierPath()
                 wing.move(to: NSPoint(x: cx + side * 4.5, y: 12.1))
@@ -623,7 +623,7 @@ private enum StatusBarIconRenderer {
                 }
             }
 
-            // 2. Crisp Flat VPN Shield in the center (echoing the flat shield beside Qiushi Eagle Girl)
+            // 2. Crisp Flat VPN Shield in the center (echoing the flat shield in the app icon)
             let shield = NSBezierPath()
             shield.move(to: NSPoint(x: cx, y: 1.9))
             shield.curve(
@@ -766,7 +766,7 @@ private enum StatusBarIconRenderer {
                 shackle.stroke()
             }
 
-            // 3. Right-side mode indicator (Qiushi star / compact mode badge with crisp breathing gap)
+            // 3. Right-side mode indicator (4-point star / compact mode badge with crisp breathing gap)
             switch state {
             case .idle:
                 break

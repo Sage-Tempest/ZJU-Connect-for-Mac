@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="Resources/Icons/QiushiEagleMascot.jpeg" width="136" alt="ZJU Connect for Mac — 求是鹰娘" style="border-radius: 28px;" />
+  <img src="Resources/Icons/EagleMascot.jpeg" width="136" alt="ZJU Connect for Mac — 鹰娘" style="border-radius: 28px;" />
 
   <h1>ZJU Connect for Mac</h1>
 
   <p>
-    <strong>面向浙江大学师生的原生 macOS（Apple Silicon）校园网客户端</strong><br/>
+    <strong>原生 macOS（Apple Silicon）的 ZJU 校园网客户端</strong><br/>
     告别臃肿客户端 · 一键校外 RVPN · 网页认证 · 有线 L2TP · 与 Clash 无缝共存
   </p>
 
@@ -37,7 +37,7 @@
 
 ## 一、我该选哪种工作模式？
 
-软件支持浙大日常全部三种联网方式，按自己当前所在场景选择即可：
+软件支持日常三种联网方式，按自己当前所在场景选择即可：
 
 | 你当前的场景 | 推荐模式 | 能做什么 |
 | :--- | :--- | :--- |
@@ -50,7 +50,7 @@
 ## 二、快速上手（3 步连上校内网）
 
 ### 第 1 步：下载并安装
-1. 前往本仓库右侧的 **[Releases](https://github.com/YQYANG2233/ZJU-Connect-for-Mac/releases)** 页面下载最新版 `ZJU-Connect-for-Mac-v*-arm64.dmg`（目前支持 **Apple Silicon M1/M2/M3/M4** 系列 Mac）。
+1. 前往本仓库右侧的 **[Releases](https://github.com/YQYANG2233/ZJU-Connect-for-Mac/releases)** 页面下载最新版 `ZJU-Connect-for-Mac-v*-arm64.dmg`（目前支持 **Apple Silicon M** 系列 Mac）。
 2. 双击打开 DMG，将 **ZJU Connect for Mac.app** 拖入 **Applications（应用程序）** 文件夹。
 3. **首次打开若提示「无法验证开发者 / 已损坏」**：  
    由于个人开源项目采用 Ad-hoc 本地签名、未购买 Apple 公证证书，macOS 会在首次运行时拦截下载文件。在终端执行下面一行命令解除隔离属性即可正常打开：
@@ -66,18 +66,18 @@
 回到主界面，确认工作模式为 **RVPN** 且 **「接管系统代理」** 开关处于开启状态，点击 **「连接服务器」**。  
 按弹窗完成图形点选或短信验证码后，即可直接访问校内资源。关闭主窗口会自动最小化到顶部菜单栏（不会断网）；断开连接或彻底退出软件时会自动还原或清理系统代理。
 
-#### 菜单栏「求是鹰翼盾」状态一眼看懂
+#### 菜单栏图标状态一眼看懂
 顶部状态栏图标会根据当前状态自动切换，无需打开主窗口即可知道网络模式：
 
 | 图标形态 | 状态含义 |
 | :--- | :--- |
-| 镂空鹰翼盾 | 未连接（待机中） |
-| 镂空鹰翼盾 + `⋮` | 正在连接 / 等待验证 |
-| 实心鹰翼盾 + `✦` | RVPN 已连接（仅本地端口，未接管系统代理） |
-| 实心鹰翼盾 + **`P`** | RVPN 已连接 + **已接管 macOS 系统代理** |
-| 实心鹰翼盾 + **`T`** | RVPN 已连接 + **TUN 全局虚拟网卡模式** |
-| 实心鹰翼盾（Wi-Fi）+ **`W`** | **网页认证**已登录 |
-| 实心鹰翼盾（网口）+ **`L`** | **有线网 L2TP** 已连接 |
+| 镂空盾 | 未连接（待机中） |
+| 镂空盾 + `⋮` | 正在连接 / 等待验证 |
+| 实心盾 + `✦` | RVPN 已连接（仅本地端口，未接管系统代理） |
+| 实心盾 + **`P`** | RVPN 已连接 + **已接管 macOS 系统代理** |
+| 实心盾 + **`T`** | RVPN 已连接 + **TUN 全局虚拟网卡模式** |
+| 实心盾（Wi-Fi）+ **`W`** | **网页认证**已登录 |
+| 实心盾（网口）+ **`L`** | **有线网 L2TP** 已连接 |
 
 ---
 
@@ -101,11 +101,11 @@
 为什么浏览器能打开 CC98，但在终端（zsh）里 `ssh` 或 `ping` 连不上校内机器？  
 因为普通模式下软件只提供 HTTP / SOCKS5 代理，**OpenSSH 不会读取 `http_proxy` 环境变量，ICMP (`ping`) 也不走代理**。提供以下三种常用方案：
 
-### 方案 A：开启「TUN 全局模式」（最省心，零配置）
+### 方案 A：开启「TUN 全局模式」
 在主界面勾选 **「TUN 全局模式」** 后连接（首次连接会弹出一次 Touch ID / 管理员授权，断开时无需重复授权且自动清理路由与 DNS）。  
 开启后，终端里的 `ssh` / `scp` / `ping`、数据库客户端和各类 IDE 均可直接访问校内 `10.x.x.x` 地址。
 
-### 方案 B：普通模式下临时 SSH / SCP（单次免改配置）
+### 方案 B：普通模式下临时 SSH / SCP
 不想开 TUN、又临时需要连校内服务器时，直接在命令中附加 `-o ProxyCommand` 走本地 SOCKS5 代理（默认端口 `11080`，把示例中的用户名、IP、端口替换成你自己的即可）：
 
 ```bash
@@ -118,7 +118,7 @@ scp -o "ProxyCommand=nc -X 5 -x 127.0.0.1:11080 %h %p" -P 22 ./local_file your_u
 
 > 对于 `curl` / `git` / `pip` / `brew` 等支持代理环境变量的命令，可直接点击主界面 **「复制终端代理命令」**，在终端粘贴执行 `export http_proxy=... https_proxy=... all_proxy=...`。
 
-### 方案 C：长期使用 `~/.ssh/config` 自动分流（兼容 VS Code Remote-SSH）
+### 方案 C：长期使用 `~/.ssh/config` 自动分流
 在 `~/.ssh/config` 中写入如下示例，软件会自动探测本地 `11080` 端口：**校外开着 RVPN 自动走代理，回到校内没开 RVPN 自动直连**：
 
 ```sshconfig
@@ -231,21 +231,18 @@ ZJU-Connect-for-Mac/
 │   │   ├── Models/                      # 配置模型、网络检测结果模型
 │   │   └── Services/                    # RVPN/TUN 进程控制、智能中继、系统代理守卫、Keychain、WebLogin、L2TP、日志轮转脱敏
 │   └── ZJUConnectMac/                   # 原生 macOS 界面层（SwiftUI + AppKit）
-│       ├── ZJUConnectMacApp.swift       # AppKit 窗口生命周期、单实例保护、7 状态「求是鹰翼盾」菜单栏图标
+│       ├── ZJUConnectMacApp.swift       # AppKit 窗口生命周期、单实例保护、7 状态自定义菜单栏图标
 │       ├── AppState.swift               # 全局响应式状态机与会话管理
 │       └── Views/                       # 主界面、液态玻璃设计系统、设置页、使用指南/诊断/关于、交互式验证码弹窗
 ├── Tests/ZJUConnectMacTests/            # 25 项单元与集成测试（中继、TUN、系统代理、日志脱敏、L2TP 等）
 ├── Scripts/                             # 上游二进制拉取校验脚本、macOS 图标生成脚本、DMG 打包脚本
 ├── Resources/
-│   ├── Icons/                           # 求是鹰娘应用图标与内嵌形象原图
+│   ├── Icons/                           # 鹰娘应用图标与内嵌形象原图
 │   ├── Licenses/                        # 完整开源协议文本（LGPL-3.0 / AGPL-3.0 / MIT）
 │   └── Binaries/.gitkeep                # 本地二进制目录占位（实际二进制不入库，构建时自动拉取并校验 SHA256）
 ├── LICENSE                              # 本项目开源协议（LGPL-3.0）
 └── THIRD_PARTY_LICENSES.md              # 第三方组件与许可证声明
 ```
-
-> **为什么 Git 仓库里不包含 `zju-connect` / `weblogin` 二进制和 `.dmg`？**  
-> 遵循开源工程最佳实践：第三方预编译二进制不直接提交进源码树，而是由 `Scripts/fetch_binaries.sh` 按固定版本号与 SHA256 自动从上游官方 Release 拉取验证；构建出的 `.app` 与 `.dmg` 仅通过 GitHub Releases 分发，保持 Git 历史轻量且可完整复现。
 
 ---
 
