@@ -221,7 +221,7 @@ public struct MainView: View {
     // MARK: - Compact Liquid Glass Control Surface
 
     private func controlSurface(topSafePadding: CGFloat) -> some View {
-        VStack(spacing: 14) {
+        VStack(spacing: appState.isAccountConfigured ? 13 : 9) {
             // Top Brand & Glass Toolbar (always aligned on the exact same top baseline as LogDrawerView)
             HStack(spacing: 10) {
                 Image(nsImage: theme.headerIconImage ?? NSApp.applicationIconImage)
@@ -229,18 +229,43 @@ public struct MainView: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 42, height: 42)
+                    .fixedSize()
                     .shadow(color: AppDesign.accentBlue.opacity(0.18), radius: 4, y: 2)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("ZJU Connect for Mac")
                         .font(AppTypography.appTitle)
                         .lineLimit(1)
-                    Text("v\(AppState.appVersion)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .liquidGlassCapsule()
+                    HStack(spacing: 6) {
+                        Text("v\(AppState.appVersion)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .liquidGlassCapsule()
+
+                        if let update = appState.bannerUpdateRelease {
+                            Button {
+                                appState.presentUpdateSheet(update)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                    Text("有新版")
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(AppDesign.accentBlue, in: Capsule())
+                                .shadow(color: AppDesign.accentBlue.opacity(0.28), radius: 3, y: 1)
+                            }
+                            .buttonStyle(.plain)
+                            .help("发现新版本 \(update.tagName)，点击查看更新内容并一键下载")
+                            .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .animation(AppMotion.quickFeedback, value: appState.bannerUpdateRelease?.tagName)
                 }
 
                 Spacer()
@@ -268,9 +293,9 @@ public struct MainView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "person.crop.circle.badge.exclamationmark")
-                            .font(.system(size: 18))
+                            .font(.system(size: 17))
                             .foregroundStyle(AppDesign.warningAmber)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 1) {
                             Text("尚未配置浙大网络账号")
                                 .font(AppTypography.controlLabel)
                                 .foregroundStyle(.primary)
@@ -283,55 +308,12 @@ public struct MainView: View {
                             .font(AppTypography.captionMedium)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .adaptiveSurfaceCard(cornerRadius: 14, tint: AppDesign.warningAmber)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .adaptiveSurfaceCard(cornerRadius: 12, tint: AppDesign.warningAmber)
                 }
                 .buttonStyle(.plain)
-                .transition(AppMotion.subtleRise)
-            }
-
-            // Silent Auto-Check Update Banner (non-intrusive; clicking opens changelog & 1-click download)
-            if let update = appState.bannerUpdateRelease {
-                HStack(spacing: 8) {
-                    Button {
-                        appState.presentUpdateSheet(update)
-                    } label: {
-                        HStack(spacing: 9) {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 16))
-                                .foregroundStyle(AppDesign.accentBlue)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("发现新版本 \(update.tagName)")
-                                    .font(AppTypography.controlLabel)
-                                    .foregroundStyle(.primary)
-                                Text("点击查看更新日志并一键下载安装包")
-                                    .font(AppTypography.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        withAnimation(AppMotion.quickFeedback) {
-                            appState.dismissUpdateBanner()
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(5)
-                    }
-                    .buttonStyle(.plain)
-                    .help("暂不提醒")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .adaptiveSurfaceCard(cornerRadius: 14, tint: AppDesign.accentBlue)
                 .transition(AppMotion.subtleRise)
             }
 

@@ -308,6 +308,7 @@ public struct UpdateAvailableSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 EagleMascotView(size: 56, cornerRadius: 14)
+                    .fixedSize()
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -346,7 +347,7 @@ public struct UpdateAvailableSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 2)
                 }
-                .frame(minHeight: 110, maxHeight: 210)
+                .frame(height: 150)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
