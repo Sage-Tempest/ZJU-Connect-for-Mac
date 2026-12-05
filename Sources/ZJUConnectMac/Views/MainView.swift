@@ -49,48 +49,51 @@ public struct MainView: View {
             AmbientGlassBackdrop(tone: backdropTone)
 
             GeometryReader { geo in
-                let leftColumnWidth: CGFloat = appState.showLogDrawer
-                    ? min(432, max(372, (geo.size.width * 0.42).rounded()))
-                    : geo.size.width
+                if appState.showLogDrawer {
+                    let leftColumnWidth = min(432, max(376, (geo.size.width * 0.42).rounded()))
+                    HStack(spacing: 0) {
+                        controlSurface(showTallOverview: geo.size.height >= 740, topSafePadding: 28)
+                            .frame(width: leftColumnWidth)
+                            .frame(maxHeight: .infinity)
 
-                Group {
-                    if appState.showLogDrawer {
-                        HStack(spacing: 0) {
-                            controlSurface(showTallOverview: geo.size.height >= 740)
-                                .frame(width: leftColumnWidth)
-                                .frame(maxHeight: .infinity)
+                        Divider()
+                            .opacity(0.32)
+                            .padding(.vertical, 16)
 
-                            Divider()
-                                .opacity(0.32)
-                                .padding(.vertical, 16)
-
-                            LogDrawerView(
-                                logManager: appState.logManager,
-                                onExport: { appState.exportLogs() },
-                                onClose: {
-                                    withAnimation(AppMotion.contentFade) {
-                                        appState.showLogDrawer = false
-                                    }
+                        LogDrawerView(
+                            logManager: appState.logManager,
+                            onExport: { appState.exportLogs() },
+                            onClose: {
+                                withAnimation(AppMotion.contentFade) {
+                                    appState.showLogDrawer = false
                                 }
-                            )
-                            .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
-                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                            .clipped()
-                            .transition(.opacity)
-                        }
-                    } else {
-                        controlSurface(showTallOverview: false)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        )
+                        .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .clipped()
+                        .transition(.opacity)
                     }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    // Compact initial view: true proportional vector scaling of entire panel
+                    // (cards, fonts, toggles, icons, and buttons scale harmoniously together)
+                    let baseW: CGFloat = 424
+                    let baseH: CGFloat = 616
+                    let scale = min(geo.size.width / baseW, geo.size.height / baseH)
+
+                    controlSurface(showTallOverview: false, topSafePadding: 32)
+                        .frame(width: baseW, height: baseH)
+                        .scaleEffect(scale, anchor: .center)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
             }
         }
         .frame(
-            minWidth: appState.showLogDrawer ? 760 : 424,
-            maxWidth: appState.showLogDrawer ? .infinity : 424,
-            minHeight: 616,
-            maxHeight: appState.showLogDrawer ? .infinity : 616
+            minWidth: appState.showLogDrawer ? 780 : 374,
+            maxWidth: appState.showLogDrawer ? 1440 : 615,
+            minHeight: appState.showLogDrawer ? 616 : 543,
+            maxHeight: appState.showLogDrawer ? 960 : 893
         )
         .sheet(isPresented: $appState.showSettings) {
             SettingsView(appState: appState)
@@ -192,7 +195,7 @@ public struct MainView: View {
 
     // MARK: - Compact Liquid Glass Control Surface
 
-    private func controlSurface(showTallOverview: Bool) -> some View {
+    private func controlSurface(showTallOverview: Bool, topSafePadding: CGFloat) -> some View {
         VStack(spacing: 14) {
             // Top Brand & Glass Toolbar (always aligned on the exact same top baseline as LogDrawerView)
             HStack(spacing: 10) {
@@ -230,7 +233,7 @@ public struct MainView: View {
                 .padding(.vertical, 5)
                 .liquidGlassCapsule()
             }
-            .padding(.top, 28)
+            .padding(.top, topSafePadding)
 
             // First-run Account Setup Banner
             if !appState.isAccountConfigured {

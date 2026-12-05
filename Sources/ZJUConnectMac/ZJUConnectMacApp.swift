@@ -107,11 +107,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
     private weak var mainWindow: NSWindow?
     private var logDrawerCancellable: AnyCancellable?
+    private var lastCompactSize = NSSize(width: 424, height: 616)
     private var lastExpandedWidth: CGFloat = 900
     private var lastExpandedHeight: CGFloat = 616
-    private let collapsedWidth: CGFloat = 424
-    private let defaultHeight: CGFloat = 616
-    private let expandedMinWidth: CGFloat = 760
+    private let baseCompactWidth: CGFloat = 424
+    private let baseCompactHeight: CGFloat = 616
+    private let compactMinWidth: CGFloat = 374
+    private let compactMinHeight: CGFloat = 543
+    private let compactMaxWidth: CGFloat = 615
+    private let compactMaxHeight: CGFloat = 893
+    private let expandedMinWidth: CGFloat = 780
+    private let expandedMinHeight: CGFloat = 616
+    private let expandedMaxWidth: CGFloat = 1440
+    private let expandedMaxHeight: CGFloat = 960
     private var shouldStartMinimized = false
     private var isQuitting = false
 
@@ -190,7 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.backgroundColor = .windowBackgroundColor
-            window.styleMask.insert(.fullSizeContentView)
+            window.styleMask.insert([.fullSizeContentView, .resizable])
+            // Disable Full-Screen and green-button Zoom/Tiling permanently for this utility app
+            window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.isMovableByWindowBackground = true
             updateMainWindowSize(expanded: appState.showLogDrawer, animated: false)
             if shouldStartMinimized {
@@ -205,86 +216,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let currentFrame = window.frame
 
-        if expanded {
-            // Expanded log dashboard: strictly enforces readable minimum (760x616),
-            // unlimited maximum so Half-Screen Tiling & Full-Screen NEVER get black borders or gaps.
-            window.styleMask.insert(.resizable)
-            window.collectionBehavior = [.fullScreenPrimary, .moveToActiveSpace]
-            window.standardWindowButton(.zoomButton)?.isEnabled = true
-            window.minSize = NSSize(width: expandedMinWidth, height: defaultHeight)
-            window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        // Keep Full-Screen & Zoom disabled in both modes
+        window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        window.styleMask.insert(.resizable)
 
-            if window.styleMask.contains(.fullScreen) || currentFrame.width >= expandedMinWidth {
-                return
+        if expanded {
+            // Save current compact proportional size before expanding
+            if currentFrame.width < expandedMinWidth {
+                lastCompactSize = currentFrame.size
             }
 
-            let targetWidth = max(900, lastExpandedWidth)
-            let targetHeight = max(defaultHeight, lastExpandedHeight)
+            // Switch to free resize (clears aspectRatio cleanly in AppKit) with strict readable minSize
+            window.resizeIncrements = NSSize(width: 1, height: 1)
+            window.minSize = NSSize(width: expandedMinWidth, height: expandedMinHeight)
+            window.maxSize = NSSize(width: expandedMaxWidth, height: expandedMaxHeight)
+
+            let targetWidth = min(expandedMaxWidth, max(expandedMinWidth, lastExpandedWidth))
+            let targetHeight = min(expandedMaxHeight, max(expandedMinHeight, lastExpandedHeight))
 
             var newOriginX = currentFrame.origin.x
             var newOriginY = currentFrame.maxY - targetHeight
+            var finalWidth = targetWidth
+            var finalHeight = targetHeight
+
             if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-                let clampedWidth = min(targetWidth, visible.width - 24)
-                let clampedHeight = min(targetHeight, visible.height - 24)
-                let overflowRight = (newOriginX + clampedWidth) - (visible.maxX - 12)
+                finalWidth = min(finalWidth, visible.width - 24)
+                finalHeight = min(finalHeight, visible.height - 24)
+                let overflowRight = (newOriginX + finalWidth) - (visible.maxX - 12)
                 if overflowRight > 0 {
                     newOriginX = max(visible.minX + 12, newOriginX - overflowRight)
                 }
+                newOriginY = currentFrame.maxY - finalHeight
                 if newOriginY < visible.minY + 12 {
                     newOriginY = visible.minY + 12
                 }
-                let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: clampedWidth, height: clampedHeight)
-                window.setFrame(targetFrame, display: true, animate: animated)
-                return
-            }
-            let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: targetWidth, height: targetHeight)
-            window.setFrame(targetFrame, display: true, animate: animated)
-        } else {
-            // If closing logs while in macOS Full-Screen, exit Full-Screen first;
-            // windowDidExitFullScreen will then snap cleanly back to locked compact size.
-            if window.styleMask.contains(.fullScreen) {
-                window.toggleFullScreen(nil)
-                return
             }
 
+            let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: finalWidth, height: finalHeight)
+            window.setFrame(targetFrame, display: true, animate: animated)
+        } else {
+            // Save current expanded log window size before collapsing
             if currentFrame.width >= expandedMinWidth {
                 lastExpandedWidth = currentFrame.width
                 lastExpandedHeight = currentFrame.height
             }
 
-            // Compact panel: strictly locked at 424x616 (no shrinking to hide info, no blank stretching, no tiling).
-            window.minSize = NSSize(width: collapsedWidth, height: defaultHeight)
-            window.maxSize = NSSize(width: collapsedWidth, height: defaultHeight)
-            window.styleMask.remove(.resizable)
-            window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
-            window.standardWindowButton(.zoomButton)?.isEnabled = false
+            // Lock to native proportional aspect ratio (424 : 616) — zero twitch, zero bounce!
+            window.minSize = NSSize(width: compactMinWidth, height: compactMinHeight)
+            window.maxSize = NSSize(width: compactMaxWidth, height: compactMaxHeight)
+            window.aspectRatio = NSSize(width: baseCompactWidth, height: baseCompactHeight)
 
-            let newOriginY = currentFrame.maxY - defaultHeight
-            let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: collapsedWidth, height: defaultHeight)
+            let targetWidth = min(compactMaxWidth, max(compactMinWidth, lastCompactSize.width))
+            let targetHeight = (targetWidth * (baseCompactHeight / baseCompactWidth)).rounded()
+            let clampedHeight = min(compactMaxHeight, max(compactMinHeight, targetHeight))
+
+            var newOriginY = currentFrame.maxY - clampedHeight
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, newOriginY < visible.minY + 12 {
+                newOriginY = visible.minY + 12
+            }
+
+            let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: targetWidth, height: clampedHeight)
             window.setFrame(targetFrame, display: true, animate: animated)
         }
     }
 
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        guard sender === mainWindow else { return frameSize }
-        if !appState.showLogDrawer {
-            return NSSize(width: collapsedWidth, height: defaultHeight)
-        }
-        return NSSize(
-            width: max(expandedMinWidth, frameSize.width),
-            height: max(defaultHeight, frameSize.height)
-        )
-    }
-
     func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
-        guard window === mainWindow else { return true }
-        return appState.showLogDrawer
-    }
-
-    func windowDidExitFullScreen(_ notification: Notification) {
-        if !appState.showLogDrawer {
-            updateMainWindowSize(expanded: false, animated: true)
-        }
+        false
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -306,8 +304,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showMainWindow() {
         configureMainWindowIfNeeded()
-        if let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey }) {
+        if let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
             window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
         }
         NSApp.activate(ignoringOtherApps: true)
     }
