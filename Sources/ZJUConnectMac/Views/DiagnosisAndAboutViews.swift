@@ -146,7 +146,12 @@ public struct AboutSheet: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {
-                    AppIconBadge(systemName: "network.badge.shield.half.filled", size: 48, cornerRadius: 12)
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 54, height: 54)
+                        .shadow(color: AppDesign.accentBlue.opacity(0.20), radius: 5, y: 2)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text("ZJU Connect for Mac v\(AppState.appVersion)")

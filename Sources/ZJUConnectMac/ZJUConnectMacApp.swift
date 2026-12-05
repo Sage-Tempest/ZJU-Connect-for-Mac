@@ -97,13 +97,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    // MARK: - AppKit-Owned NSWindow (Single Source of Truth — Zero SwiftUI Tug-of-War)
+    // MARK: - AppKit-Owned NSWindow (NSHostingView in Plain NSView Container — Immune to macOS 27 minSize Reset)
 
     private func setupMainWindow() {
-        let hostingController = NSHostingController(rootView: MainView(appState: appState))
-        // CRITICAL: Disable SwiftUI -> NSWindow sizing feedback so SwiftUI NEVER overwrites
-        // contentMinSize / contentMaxSize / contentAspectRatio or fights NSAnimationContext!
-        hostingController.sizingOptions = []
+        let hostingView = NSHostingView(rootView: MainView(appState: appState))
+        // CRITICAL: Using NSHostingView inside a plain NSView container (instead of assigning
+        // NSHostingController to window.contentViewController) prevents macOS 27 from resetting
+        // window.contentMinSize back to (0, 0) on the first RunLoop cycle!
+        hostingView.sizingOptions = []
+        hostingView.translatesAutoresizingMaskIntoConstraints = true
+        hostingView.autoresizingMask = [.width, .height]
+
+        let container = NSView(frame: NSRect(origin: .zero, size: baseCompactSize))
+        container.autoresizingMask = [.width, .height]
+        hostingView.frame = container.bounds
+        container.addSubview(hostingView)
 
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: baseCompactSize),
@@ -111,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = hostingController
+        window.contentView = container
         window.delegate = self
         window.title = "ZJU Connect for Mac v\(AppState.appVersion)"
         window.titleVisibility = .hidden
@@ -361,12 +369,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return item
     }
 
-    // MARK: - Menu Bar Status Item
+    // MARK: - Menu Bar Status Item (Minimalist Cat-Eared Shield + Wi-Fi Lock + Sparkle Template Icon)
 
     private func setupStatusBarItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "network", accessibilityDescription: "ZJU Connect")
+            button.image = StatusBarIconRenderer.makeIcon(active: false)
+            button.imagePosition = .imageOnly
             button.toolTip = "ZJU Connect for Mac"
         }
         self.statusItem = item
@@ -376,8 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func refreshStatusMenu() {
         guard let item = statusItem else { return }
 
-        let symbolName = appState.isAnyConnectionActive ? "network.badge.shield.half.filled" : "network"
-        item.button?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "ZJU Connect")
+        item.button?.image = StatusBarIconRenderer.makeIcon(active: appState.isAnyConnectionActive)
         item.button?.toolTip = "ZJU Connect for Mac - \(appState.statusSummary)"
 
         let menu = NSMenu()
@@ -504,5 +512,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuQuit() {
         isQuitting = true
         NSApp.terminate(nil)
+    }
+}
+
+/// Renders a crisp, Apple-HIG template menu bar icon (18x18pt vector) inspired by the app mascot:
+/// minimalist cat-eared shield + Wi-Fi wave + padlock, plus a 4-point sparkle star when connected.
+private enum StatusBarIconRenderer {
+    static func makeIcon(active: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let cx: CGFloat = active ? 7.6 : 9.0
+
+            let shield = NSBezierPath()
+            shield.move(to: NSPoint(x: cx, y: 1.9))
+            shield.curve(
+                to: NSPoint(x: cx + 5.5, y: 9.4),
+                controlPoint1: NSPoint(x: cx + 3.5, y: 3.3),
+                controlPoint2: NSPoint(x: cx + 5.5, y: 6.0)
+            )
+            shield.line(to: NSPoint(x: cx + 5.0, y: 15.1))
+            shield.curve(
+                to: NSPoint(x: cx + 4.2, y: 15.3),
+                controlPoint1: NSPoint(x: cx + 4.9, y: 15.5),
+                controlPoint2: NSPoint(x: cx + 4.5, y: 15.6)
+            )
+            shield.line(to: NSPoint(x: cx + 2.0, y: 13.2))
+            shield.curve(
+                to: NSPoint(x: cx - 2.0, y: 13.2),
+                controlPoint1: NSPoint(x: cx + 0.8, y: 13.65),
+                controlPoint2: NSPoint(x: cx - 0.8, y: 13.65)
+            )
+            shield.line(to: NSPoint(x: cx - 4.2, y: 15.3))
+            shield.curve(
+                to: NSPoint(x: cx - 5.0, y: 15.1),
+                controlPoint1: NSPoint(x: cx - 4.5, y: 15.6),
+                controlPoint2: NSPoint(x: cx - 4.9, y: 15.5)
+            )
+            shield.line(to: NSPoint(x: cx - 5.5, y: 9.4))
+            shield.curve(
+                to: NSPoint(x: cx, y: 1.9),
+                controlPoint1: NSPoint(x: cx - 5.5, y: 6.0),
+                controlPoint2: NSPoint(x: cx - 3.5, y: 3.3)
+            )
+            shield.close()
+            shield.lineJoinStyle = .round
+            shield.lineCapStyle = .round
+
+            if active {
+                NSColor.black.setFill()
+                shield.fill()
+
+                NSGraphicsContext.current?.compositingOperation = .destinationOut
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: NSPoint(x: cx, y: 7.7), radius: 2.95, startAngle: 42, endAngle: 138, clockwise: false)
+                arc.lineWidth = 1.4
+                arc.lineCapStyle = .round
+                NSColor.black.setStroke()
+                arc.stroke()
+
+                let lockBody = NSBezierPath(roundedRect: NSRect(x: cx - 1.75, y: 4.8, width: 3.5, height: 2.55), xRadius: 0.7, yRadius: 0.7)
+                NSColor.black.setFill()
+                lockBody.fill()
+
+                let shackle = NSBezierPath()
+                shackle.appendArc(withCenter: NSPoint(x: cx, y: 7.3), radius: 1.05, startAngle: 0, endAngle: 180, clockwise: false)
+                shackle.lineWidth = 1.1
+                shackle.lineCapStyle = .round
+                shackle.stroke()
+
+                // 4-point sparkle star in top-right (distinct breathing gap from right cat ear)
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
+                let star = NSBezierPath()
+                let starX: CGFloat = 15.55
+                let starY: CGFloat = 14.7
+                let rOut: CGFloat = 2.15
+                let rIn: CGFloat = 0.58
+                star.move(to: NSPoint(x: starX, y: starY + rOut))
+                star.curve(to: NSPoint(x: starX + rOut, y: starY), controlPoint1: NSPoint(x: starX + rIn, y: starY + rIn), controlPoint2: NSPoint(x: starX + rIn, y: starY + rIn))
+                star.curve(to: NSPoint(x: starX, y: starY - rOut), controlPoint1: NSPoint(x: starX + rIn, y: starY - rIn), controlPoint2: NSPoint(x: starX + rIn, y: starY - rIn))
+                star.curve(to: NSPoint(x: starX - rOut, y: starY), controlPoint1: NSPoint(x: starX - rIn, y: starY - rIn), controlPoint2: NSPoint(x: starX - rIn, y: starY - rIn))
+                star.curve(to: NSPoint(x: starX, y: starY + rOut), controlPoint1: NSPoint(x: starX - rIn, y: starY + rIn), controlPoint2: NSPoint(x: starX - rIn, y: starY + rIn))
+                star.close()
+                NSColor.black.setFill()
+                star.fill()
+            } else {
+                NSColor.black.setStroke()
+                shield.lineWidth = 1.35
+                shield.stroke()
+
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: NSPoint(x: cx, y: 7.7), radius: 2.8, startAngle: 42, endAngle: 138, clockwise: false)
+                arc.lineWidth = 1.3
+                arc.lineCapStyle = .round
+                arc.stroke()
+
+                let lockBody = NSBezierPath(roundedRect: NSRect(x: cx - 1.6, y: 4.8, width: 3.2, height: 2.25), xRadius: 0.6, yRadius: 0.6)
+                NSColor.black.setFill()
+                lockBody.fill()
+
+                let shackle = NSBezierPath()
+                shackle.appendArc(withCenter: NSPoint(x: cx, y: 7.0), radius: 1.0, startAngle: 0, endAngle: 180, clockwise: false)
+                shackle.lineWidth = 1.1
+                shackle.lineCapStyle = .round
+                shackle.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 }

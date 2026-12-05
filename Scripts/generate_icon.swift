@@ -3,10 +3,11 @@ import CoreGraphics
 
 let args = CommandLine.arguments
 guard args.count >= 2 else {
-    fputs("Usage: swift generate_icon.swift <output_png_path>\n", stderr)
+    fputs("Usage: swift generate_icon.swift <output_png_path> [source_image_path]\n", stderr)
     exit(1)
 }
 let outPath = args[1]
+let sourceImagePath: String? = args.count >= 3 ? args[2] : nil
 let size: CGFloat = 1024
 
 guard let rep = NSBitmapImageRep(
@@ -26,74 +27,69 @@ guard let rep = NSBitmapImageRep(
 }
 
 NSGraphicsContext.saveGraphicsState()
-NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+let gfxCtx = NSGraphicsContext(bitmapImageRep: rep)
+NSGraphicsContext.current = gfxCtx
+gfxCtx?.imageInterpolation = .high
 
 let fullRect = NSRect(x: 0, y: 0, width: size, height: size)
 NSColor.clear.setFill()
 fullRect.fill()
 
-// macOS Big Sur+ icon inset & rounded squircle
+// macOS Big Sur / Tahoe standard app icon squircle metrics (1024x1024 canvas, 832x832 artwork, 186pt radius)
 let inset: CGFloat = 96
 let cardRect = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
-let radius: CGFloat = 185
+let radius: CGFloat = 186
 let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: radius, yRadius: radius)
 
-// Subtle drop shadow
+// Standard subtle macOS icon drop shadow
 let shadow = NSShadow()
-shadow.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.28)
-shadow.shadowOffset = NSSize(width: 0, height: -18)
-shadow.shadowBlurRadius = 32
+shadow.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.30)
+shadow.shadowOffset = NSSize(width: 0, height: -16)
+shadow.shadowBlurRadius = 28
 shadow.set()
 
-// Deep ZJU Blue Gradient
-let gradient = NSGradient(colors: [
-    NSColor(calibratedRed: 0.01, green: 0.22, blue: 0.52, alpha: 1.0),
-    NSColor(calibratedRed: 0.04, green: 0.44, blue: 0.80, alpha: 1.0),
-    NSColor(calibratedRed: 0.09, green: 0.58, blue: 0.88, alpha: 1.0)
-])!
-gradient.draw(in: cardPath, angle: -45)
+NSColor(calibratedRed: 0.14, green: 0.22, blue: 0.56, alpha: 1.0).setFill()
+cardPath.fill()
 
-// Reset shadow for inner artwork
+// Reset shadow before drawing clipped artwork
 let noShadow = NSShadow()
 noShadow.set()
 
-// Subtle inner highlight border
-NSColor(calibratedWhite: 1.0, alpha: 0.22).setStroke()
-cardPath.lineWidth = 6
-cardPath.stroke()
+if let srcPath = sourceImagePath, let srcImage = NSImage(contentsOfFile: srcPath) {
+    NSGraphicsContext.saveGraphicsState()
+    cardPath.addClip()
 
-// Draw crisp geometric globe/network + shield badge using SF Symbol
-let symbolConfig = NSImage.SymbolConfiguration(pointSize: 420, weight: .medium)
-if let symbol = NSImage(systemSymbolName: "network.badge.shield.half.filled", accessibilityDescription: nil)?
-    .withSymbolConfiguration(symbolConfig) {
-    let tinted = NSImage(size: symbol.size)
-    tinted.lockFocus()
-    NSColor.white.set()
-    let symRect = NSRect(origin: .zero, size: symbol.size)
-    symbol.draw(in: symRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-    symRect.fill(using: .sourceAtop)
-    tinted.unlockFocus()
-
-    let targetW = tinted.size.width
-    let targetH = tinted.size.height
+    // Aspect-fill into the squircle cleanly
+    let imgSize = srcImage.size
+    let scale = max(cardRect.width / max(1, imgSize.width), cardRect.height / max(1, imgSize.height))
+    let drawW = imgSize.width * scale
+    let drawH = imgSize.height * scale
     let drawRect = NSRect(
-        x: (size - targetW) / 2.0,
-        y: (size - targetH) / 2.0 + 36,
-        width: targetW,
-        height: targetH
+        x: cardRect.midX - drawW / 2.0,
+        y: cardRect.midY - drawH / 2.0,
+        width: drawW,
+        height: drawH
     )
-    tinted.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 0.96)
-}
+    srcImage.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+    NSGraphicsContext.restoreGraphicsState()
 
-// Small subtle "ZJU" badge at bottom of card
-let attrs: [NSAttributedString.Key: Any] = [
-    .font: NSFont.systemFont(ofSize: 92, weight: .bold),
-    .foregroundColor: NSColor(calibratedWhite: 1.0, alpha: 0.92),
-    .kern: 10
-]
-let title = NSAttributedString(string: "ZJU", attributes: attrs)
-let textSize = title.size()
-title.draw(at: NSPoint(x: (size - textSize.width) / 2.0, y: inset + 68))
+    // Subtle Liquid Glass specular rim around the squircle edge
+    NSGraphicsContext.saveGraphicsState()
+    cardPath.addClip()
+    let rimPath = NSBezierPath(roundedRect: cardRect.insetBy(dx: 3, dy: 3), xRadius: radius - 3, yRadius: radius - 3)
+    NSColor(calibratedWhite: 1.0, alpha: 0.32).setStroke()
+    rimPath.lineWidth = 6
+    rimPath.stroke()
+    NSGraphicsContext.restoreGraphicsState()
+} else {
+    // Fallback gradient + symbol if source image is missing
+    let gradient = NSGradient(colors: [
+        NSColor(calibratedRed: 0.01, green: 0.22, blue: 0.52, alpha: 1.0),
+        NSColor(calibratedRed: 0.04, green: 0.44, blue: 0.80, alpha: 1.0),
+        NSColor(calibratedRed: 0.09, green: 0.58, blue: 0.88, alpha: 1.0)
+    ])!
+    gradient.draw(in: cardPath, angle: -45)
+}
 
 NSGraphicsContext.restoreGraphicsState()
 

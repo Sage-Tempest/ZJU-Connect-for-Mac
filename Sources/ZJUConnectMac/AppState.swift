@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "2.0.14"
+    public static let appVersion = "2.0.15"
 
     @Published public var settings: AppSettings
     @Published public var password: String

@@ -207,7 +207,12 @@ public struct MainView: View {
         VStack(spacing: 14) {
             // Top Brand & Glass Toolbar (always aligned on the exact same top baseline as LogDrawerView)
             HStack(spacing: 10) {
-                AppIconBadge(systemName: "network.badge.shield.half.filled", size: 36, cornerRadius: 11)
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 40, height: 40)
+                    .shadow(color: AppDesign.accentBlue.opacity(0.18), radius: 4, y: 2)
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {

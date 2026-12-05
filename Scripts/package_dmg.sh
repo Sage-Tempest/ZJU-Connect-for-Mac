@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="ZJU Connect for Mac"
 EXEC_NAME="ZJUConnectMac"
-VERSION="2.0.14"
+VERSION="2.0.15"
 BUNDLE_ID="com.zjuconnect.mac"
 
 DIST_DIR="$ROOT_DIR/dist"
@@ -35,7 +35,7 @@ ICON_ICNS="$DIST_DIR/AppIcon.icns"
 rm -rf "$ICON_WORK" "$ICON_PNG" "$ICON_ICNS"
 mkdir -p "$ICON_WORK"
 
-swift "$ROOT_DIR/Scripts/generate_icon.swift" "$ICON_PNG"
+swift "$ROOT_DIR/Scripts/generate_icon.swift" "$ICON_PNG" "$ROOT_DIR/Resources/Icons/AppIconSource.jpeg"
 for sz in 16 32 128 256 512; do
   sips -z $sz $sz "$ICON_PNG" --out "$ICON_WORK/icon_${sz}x${sz}.png" >/dev/null
   sz2=$((sz * 2))
