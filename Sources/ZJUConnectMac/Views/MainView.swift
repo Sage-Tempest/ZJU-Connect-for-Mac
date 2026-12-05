@@ -27,7 +27,6 @@ private enum LogFilter: String, CaseIterable, Identifiable {
 @MainActor
 private final class MainUIModel: ObservableObject {
     @Published var copiedProxyToast = false
-    var lastObservedWidth: CGFloat = 0
 }
 
 @MainActor
@@ -50,15 +49,14 @@ public struct MainView: View {
             AmbientGlassBackdrop(tone: backdropTone)
 
             GeometryReader { geo in
-                let isWideCanvas = geo.size.width >= 700
-                let leftColumnWidth: CGFloat = isWideCanvas
-                    ? min(428, max(356, (geo.size.width * 0.44).rounded()))
+                let leftColumnWidth: CGFloat = appState.showLogDrawer
+                    ? min(432, max(372, (geo.size.width * 0.42).rounded()))
                     : geo.size.width
 
                 Group {
                     if appState.showLogDrawer {
                         HStack(spacing: 0) {
-                            controlSurface(isTallCanvas: geo.size.height > 660)
+                            controlSurface(showTallOverview: geo.size.height >= 740)
                                 .frame(width: leftColumnWidth)
                                 .frame(maxHeight: .infinity)
 
@@ -75,40 +73,25 @@ public struct MainView: View {
                                     }
                                 }
                             )
-                            .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
                             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                             .clipped()
                             .transition(.opacity)
                         }
                     } else {
-                        // Centered, balanced single-column layout at any size (compact, half-screen, or full-screen)
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            controlSurface(isTallCanvas: geo.size.height > 660)
-                                .frame(maxWidth: min(500, geo.size.width))
-                                .frame(maxHeight: .infinity)
-                            Spacer(minLength: 0)
-                        }
+                        controlSurface(showTallOverview: false)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
-                .onChange(of: geo.size.width) { newWidth in
-                    // If user snaps compact window into Half-Screen Tile or Full-Screen, auto-reveal the log console
-                    // so the wider canvas becomes a rich 2-column dashboard instead of empty margin space.
-                    let prev = uiModel.lastObservedWidth
-                    uiModel.lastObservedWidth = newWidth
-                    if prev > 0 && prev < 680 && newWidth >= 720 && !appState.showLogDrawer {
-                        withAnimation(AppMotion.contentFade) {
-                            appState.showLogDrawer = true
-                        }
-                    }
-                }
-                .onAppear {
-                    uiModel.lastObservedWidth = geo.size.width
-                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(
+            minWidth: appState.showLogDrawer ? 760 : 424,
+            maxWidth: appState.showLogDrawer ? .infinity : 424,
+            minHeight: 616,
+            maxHeight: appState.showLogDrawer ? .infinity : 616
+        )
         .sheet(isPresented: $appState.showSettings) {
             SettingsView(appState: appState)
         }
@@ -209,14 +192,9 @@ public struct MainView: View {
 
     // MARK: - Compact Liquid Glass Control Surface
 
-    private func controlSurface(isTallCanvas: Bool) -> some View {
-        VStack(spacing: 0) {
-            if isTallCanvas {
-                Spacer(minLength: 0)
-            }
-
-            VStack(spacing: 14) {
-            // Top Brand & Glass Toolbar (spaced cleanly below transparent macOS traffic lights)
+    private func controlSurface(showTallOverview: Bool) -> some View {
+        VStack(spacing: 14) {
+            // Top Brand & Glass Toolbar (always aligned on the exact same top baseline as LogDrawerView)
             HStack(spacing: 10) {
                 AppIconBadge(systemName: "network.badge.shield.half.filled", size: 36, cornerRadius: 11)
 
@@ -252,7 +230,7 @@ public struct MainView: View {
                 .padding(.vertical, 5)
                 .liquidGlassCapsule()
             }
-            .padding(.top, isTallCanvas ? 16 : 28)
+            .padding(.top, 28)
 
             // First-run Account Setup Banner
             if !appState.isAccountConfigured {
@@ -399,9 +377,13 @@ public struct MainView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .adaptiveSurfaceCard(cornerRadius: 16)
 
-            if !isTallCanvas {
-                Spacer(minLength: 0)
+            // Purposeful Live Network & Proxy Overview Card shown when window is tall (Half-Screen / Full-Screen)
+            if showTallOverview {
+                liveOverviewCard
+                    .transition(AppMotion.subtleRise)
             }
+
+            Spacer(minLength: 0)
 
             // Optional terminal proxy shortcut bar in RVPN mode
             if appState.mode == .rvpn {
@@ -479,14 +461,40 @@ public struct MainView: View {
                 }
             }
             .padding(.bottom, 2)
-            }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 14)
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 14)
+    }
 
-            if isTallCanvas {
-                Spacer(minLength: 0)
+    private var liveOverviewCard: some View {
+        let d = appState.lastDetectResult
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("实时环境与代理概览", systemImage: "waveform.path.ecg")
+                    .font(AppTypography.sectionTitle)
+                Spacer()
+                Text(d.isInternetAvailable ? "网络畅通" : "离线")
+                    .font(AppTypography.badge)
+                    .foregroundStyle(d.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
+            }
+
+            Divider().opacity(0.32)
+
+            VStack(spacing: 6) {
+                infoRow(label: "当前网络", value: networkEnvironmentBadge)
+                infoRow(label: "默认 DNS", value: d.isDefaultDnsAvailable ? "解析正常" : "异常")
+                infoRow(label: "校内内网 DNS", value: d.isZjuDnsCorrect ? "已生效 (10.x)" : "未命中")
+                infoRow(
+                    label: "系统代理状态",
+                    value: appState.isSystemProxySet
+                        ? "由本应用接管 (:\(appState.settings.httpPort))"
+                        : (d.isProxyEnabled ? "由其他应用接管" : "未开启")
+                )
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .adaptiveSurfaceCard(cornerRadius: 16)
     }
 
     // MARK: - Mode Subsections

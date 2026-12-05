@@ -16,7 +16,7 @@ struct ZJUConnectMacApp: App {
                 }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 424, height: 592)
+        .defaultSize(width: 424, height: 616)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("关于 ZJU Connect for Mac") {
@@ -108,9 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private weak var mainWindow: NSWindow?
     private var logDrawerCancellable: AnyCancellable?
     private var lastExpandedWidth: CGFloat = 900
-    private var lastExpandedHeight: CGFloat = 592
+    private var lastExpandedHeight: CGFloat = 616
     private let collapsedWidth: CGFloat = 424
-    private let defaultHeight: CGFloat = 592
+    private let defaultHeight: CGFloat = 616
+    private let expandedMinWidth: CGFloat = 760
     private var shouldStartMinimized = false
     private var isQuitting = false
 
@@ -189,11 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.backgroundColor = .windowBackgroundColor
-            window.styleMask.insert([.fullSizeContentView, .resizable])
-            window.collectionBehavior.insert(.fullScreenPrimary)
+            window.styleMask.insert(.fullSizeContentView)
             window.isMovableByWindowBackground = true
-            window.minSize = NSSize(width: collapsedWidth, height: 560)
-            window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             updateMainWindowSize(expanded: appState.showLogDrawer, animated: false)
             if shouldStartMinimized {
                 window.orderOut(nil)
@@ -205,26 +203,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) else {
             return
         }
-        // Never fight macOS Full-Screen or Half-Screen Tiling with artificial maxSize caps.
-        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        window.styleMask.insert(.resizable)
-        window.standardWindowButton(.zoomButton)?.isEnabled = true
-
-        // In native macOS Full-Screen, keep the full-screen frame intact and let SwiftUI adapt smoothly.
-        if window.styleMask.contains(.fullScreen) {
-            return
-        }
-
         let currentFrame = window.frame
 
         if expanded {
-            window.minSize = NSSize(width: 720, height: 560)
-            // If user already tiled/resized wider than 720pt (e.g. half-screen snap), keep their tiled geometry.
-            if currentFrame.width >= 720 {
+            // Expanded log dashboard: strictly enforces readable minimum (760x616),
+            // unlimited maximum so Half-Screen Tiling & Full-Screen NEVER get black borders or gaps.
+            window.styleMask.insert(.resizable)
+            window.collectionBehavior = [.fullScreenPrimary, .moveToActiveSpace]
+            window.standardWindowButton(.zoomButton)?.isEnabled = true
+            window.minSize = NSSize(width: expandedMinWidth, height: defaultHeight)
+            window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+
+            if window.styleMask.contains(.fullScreen) || currentFrame.width >= expandedMinWidth {
                 return
             }
-            let targetWidth = max(860, lastExpandedWidth)
-            let targetHeight = max(defaultHeight, currentFrame.height)
+
+            let targetWidth = max(900, lastExpandedWidth)
+            let targetHeight = max(defaultHeight, lastExpandedHeight)
 
             var newOriginX = currentFrame.origin.x
             var newOriginY = currentFrame.maxY - targetHeight
@@ -245,24 +240,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: targetWidth, height: targetHeight)
             window.setFrame(targetFrame, display: true, animate: animated)
         } else {
-            window.minSize = NSSize(width: collapsedWidth, height: 560)
-
-            // Detect macOS Half-Screen / Full-Height Tiling: if window spans nearly full screen height,
-            // leave the tiled frame intact so macOS tiling never breaks or snaps awkwardly.
-            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame,
-               currentFrame.height >= visible.height - 28 {
+            // If closing logs while in macOS Full-Screen, exit Full-Screen first;
+            // windowDidExitFullScreen will then snap cleanly back to locked compact size.
+            if window.styleMask.contains(.fullScreen) {
+                window.toggleFullScreen(nil)
                 return
             }
 
-            if currentFrame.width >= 720 {
+            if currentFrame.width >= expandedMinWidth {
                 lastExpandedWidth = currentFrame.width
                 lastExpandedHeight = currentFrame.height
             }
-            let targetWidth = collapsedWidth
-            let targetHeight = defaultHeight
-            let newOriginY = currentFrame.maxY - targetHeight
-            let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: targetWidth, height: targetHeight)
+
+            // Compact panel: strictly locked at 424x616 (no shrinking to hide info, no blank stretching, no tiling).
+            window.minSize = NSSize(width: collapsedWidth, height: defaultHeight)
+            window.maxSize = NSSize(width: collapsedWidth, height: defaultHeight)
+            window.styleMask.remove(.resizable)
+            window.collectionBehavior = [.fullScreenNone, .moveToActiveSpace]
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
+
+            let newOriginY = currentFrame.maxY - defaultHeight
+            let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: collapsedWidth, height: defaultHeight)
             window.setFrame(targetFrame, display: true, animate: animated)
+        }
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard sender === mainWindow else { return frameSize }
+        if !appState.showLogDrawer {
+            return NSSize(width: collapsedWidth, height: defaultHeight)
+        }
+        return NSSize(
+            width: max(expandedMinWidth, frameSize.width),
+            height: max(defaultHeight, frameSize.height)
+        )
+    }
+
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        guard window === mainWindow else { return true }
+        return appState.showLogDrawer
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if !appState.showLogDrawer {
+            updateMainWindowSize(expanded: false, animated: true)
         }
     }
 
