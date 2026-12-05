@@ -422,24 +422,28 @@ public struct AmbientGlassBackdrop: View {
         let primaryAlpha: Double = colorScheme == .dark ? 0.17 : 0.13
         let secondaryAlpha: Double = colorScheme == .dark ? 0.13 : 0.09
 
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
+        GeometryReader { geo in
+            let radius = max(360, max(geo.size.width, geo.size.height) * 0.68)
+            ZStack {
+                Color(nsColor: .windowBackgroundColor)
 
-            RadialGradient(
-                colors: [primaryGlow.opacity(primaryAlpha), primaryGlow.opacity(0.0)],
-                center: .topLeading,
-                startRadius: 10,
-                endRadius: 360
-            )
+                RadialGradient(
+                    colors: [primaryGlow.opacity(primaryAlpha), primaryGlow.opacity(0.0)],
+                    center: .topLeading,
+                    startRadius: 10,
+                    endRadius: radius
+                )
 
-            RadialGradient(
-                colors: [secondaryGlow.opacity(secondaryAlpha), secondaryGlow.opacity(0.0)],
-                center: .bottomTrailing,
-                startRadius: 10,
-                endRadius: 340
-            )
+                RadialGradient(
+                    colors: [secondaryGlow.opacity(secondaryAlpha), secondaryGlow.opacity(0.0)],
+                    center: .bottomTrailing,
+                    startRadius: 10,
+                    endRadius: radius
+                )
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
         .animation(.easeInOut(duration: 0.55), value: tone)
     }
 

@@ -188,9 +188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "ZJU Connect for Mac v\(AppState.appVersion)"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
-            window.styleMask.insert(.fullSizeContentView)
-            window.collectionBehavior.insert(.fullScreenNone)
+            window.backgroundColor = .windowBackgroundColor
+            window.styleMask.insert([.fullSizeContentView, .resizable])
+            window.collectionBehavior.insert(.fullScreenPrimary)
             window.isMovableByWindowBackground = true
+            window.minSize = NSSize(width: collapsedWidth, height: 560)
+            window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             updateMainWindowSize(expanded: appState.showLogDrawer, animated: false)
             if shouldStartMinimized {
                 window.orderOut(nil)
@@ -202,61 +205,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) }) else {
             return
         }
+        // Never fight macOS Full-Screen or Half-Screen Tiling with artificial maxSize caps.
+        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        window.styleMask.insert(.resizable)
+        window.standardWindowButton(.zoomButton)?.isEnabled = true
+
+        // In native macOS Full-Screen, keep the full-screen frame intact and let SwiftUI adapt smoothly.
+        if window.styleMask.contains(.fullScreen) {
+            return
+        }
+
         let currentFrame = window.frame
 
         if expanded {
-            let targetWidth = min(1440, max(860, lastExpandedWidth))
-            let targetHeight = min(880, max(defaultHeight, lastExpandedHeight))
-            window.styleMask.insert(.resizable)
-            window.standardWindowButton(.zoomButton)?.isEnabled = true
-            window.minSize = NSSize(width: 860, height: defaultHeight)
-            window.maxSize = NSSize(width: 1440, height: 880)
+            window.minSize = NSSize(width: 720, height: 560)
+            // If user already tiled/resized wider than 720pt (e.g. half-screen snap), keep their tiled geometry.
+            if currentFrame.width >= 720 {
+                return
+            }
+            let targetWidth = max(860, lastExpandedWidth)
+            let targetHeight = max(defaultHeight, currentFrame.height)
 
             var newOriginX = currentFrame.origin.x
             var newOriginY = currentFrame.maxY - targetHeight
             if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-                let overflowRight = (newOriginX + targetWidth) - (visible.maxX - 12)
+                let clampedWidth = min(targetWidth, visible.width - 24)
+                let clampedHeight = min(targetHeight, visible.height - 24)
+                let overflowRight = (newOriginX + clampedWidth) - (visible.maxX - 12)
                 if overflowRight > 0 {
                     newOriginX = max(visible.minX + 12, newOriginX - overflowRight)
                 }
                 if newOriginY < visible.minY + 12 {
                     newOriginY = visible.minY + 12
                 }
+                let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: clampedWidth, height: clampedHeight)
+                window.setFrame(targetFrame, display: true, animate: animated)
+                return
             }
             let targetFrame = NSRect(x: newOriginX, y: newOriginY, width: targetWidth, height: targetHeight)
             window.setFrame(targetFrame, display: true, animate: animated)
         } else {
-            if currentFrame.width >= 820 {
+            window.minSize = NSSize(width: collapsedWidth, height: 560)
+
+            // Detect macOS Half-Screen / Full-Height Tiling: if window spans nearly full screen height,
+            // leave the tiled frame intact so macOS tiling never breaks or snaps awkwardly.
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame,
+               currentFrame.height >= visible.height - 28 {
+                return
+            }
+
+            if currentFrame.width >= 720 {
                 lastExpandedWidth = currentFrame.width
                 lastExpandedHeight = currentFrame.height
             }
             let targetWidth = collapsedWidth
             let targetHeight = defaultHeight
-            window.minSize = NSSize(width: collapsedWidth, height: defaultHeight)
-            window.maxSize = NSSize(width: collapsedWidth, height: defaultHeight)
-            window.styleMask.remove(.resizable)
-            window.standardWindowButton(.zoomButton)?.isEnabled = false
-
             let newOriginY = currentFrame.maxY - targetHeight
             let targetFrame = NSRect(x: currentFrame.origin.x, y: newOriginY, width: targetWidth, height: targetHeight)
             window.setFrame(targetFrame, display: true, animate: animated)
         }
-    }
-
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        guard sender === mainWindow else { return frameSize }
-        if !appState.showLogDrawer {
-            return NSSize(width: collapsedWidth, height: defaultHeight)
-        }
-        return NSSize(
-            width: min(1440, max(860, frameSize.width)),
-            height: min(880, max(defaultHeight, frameSize.height))
-        )
-    }
-
-    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
-        guard window === mainWindow else { return true }
-        return appState.showLogDrawer
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

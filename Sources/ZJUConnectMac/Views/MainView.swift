@@ -27,6 +27,7 @@ private enum LogFilter: String, CaseIterable, Identifiable {
 @MainActor
 private final class MainUIModel: ObservableObject {
     @Published var copiedProxyToast = false
+    var lastObservedWidth: CGFloat = 0
 }
 
 @MainActor
@@ -48,33 +49,62 @@ public struct MainView: View {
         ZStack {
             AmbientGlassBackdrop(tone: backdropTone)
 
-            HStack(spacing: 0) {
-                controlSurface
-                    .frame(
-                        minWidth: appState.showLogDrawer ? 424 : nil,
-                        idealWidth: 424,
-                        maxWidth: appState.showLogDrawer ? 424 : .infinity,
-                        maxHeight: .infinity
-                    )
+            GeometryReader { geo in
+                let isWideCanvas = geo.size.width >= 700
+                let leftColumnWidth: CGFloat = isWideCanvas
+                    ? min(428, max(356, (geo.size.width * 0.44).rounded()))
+                    : geo.size.width
 
-                if appState.showLogDrawer {
-                    Divider()
-                        .opacity(0.32)
-                        .padding(.vertical, 16)
+                Group {
+                    if appState.showLogDrawer {
+                        HStack(spacing: 0) {
+                            controlSurface(isTallCanvas: geo.size.height > 660)
+                                .frame(width: leftColumnWidth)
+                                .frame(maxHeight: .infinity)
 
-                    LogDrawerView(
-                        logManager: appState.logManager,
-                        onExport: { appState.exportLogs() },
-                        onClose: {
-                            withAnimation(AppMotion.contentFade) {
-                                appState.showLogDrawer = false
-                            }
+                            Divider()
+                                .opacity(0.32)
+                                .padding(.vertical, 16)
+
+                            LogDrawerView(
+                                logManager: appState.logManager,
+                                onExport: { appState.exportLogs() },
+                                onClose: {
+                                    withAnimation(AppMotion.contentFade) {
+                                        appState.showLogDrawer = false
+                                    }
+                                }
+                            )
+                            .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .clipped()
+                            .transition(.opacity)
                         }
-                    )
-                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .clipped()
-                    .transition(.opacity)
+                    } else {
+                        // Centered, balanced single-column layout at any size (compact, half-screen, or full-screen)
+                        HStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            controlSurface(isTallCanvas: geo.size.height > 660)
+                                .frame(maxWidth: min(500, geo.size.width))
+                                .frame(maxHeight: .infinity)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .onChange(of: geo.size.width) { newWidth in
+                    // If user snaps compact window into Half-Screen Tile or Full-Screen, auto-reveal the log console
+                    // so the wider canvas becomes a rich 2-column dashboard instead of empty margin space.
+                    let prev = uiModel.lastObservedWidth
+                    uiModel.lastObservedWidth = newWidth
+                    if prev > 0 && prev < 680 && newWidth >= 720 && !appState.showLogDrawer {
+                        withAnimation(AppMotion.contentFade) {
+                            appState.showLogDrawer = true
+                        }
+                    }
+                }
+                .onAppear {
+                    uiModel.lastObservedWidth = geo.size.width
                 }
             }
         }
@@ -179,8 +209,13 @@ public struct MainView: View {
 
     // MARK: - Compact Liquid Glass Control Surface
 
-    private var controlSurface: some View {
-        VStack(spacing: 14) {
+    private func controlSurface(isTallCanvas: Bool) -> some View {
+        VStack(spacing: 0) {
+            if isTallCanvas {
+                Spacer(minLength: 0)
+            }
+
+            VStack(spacing: 14) {
             // Top Brand & Glass Toolbar (spaced cleanly below transparent macOS traffic lights)
             HStack(spacing: 10) {
                 AppIconBadge(systemName: "network.badge.shield.half.filled", size: 36, cornerRadius: 11)
@@ -217,7 +252,7 @@ public struct MainView: View {
                 .padding(.vertical, 5)
                 .liquidGlassCapsule()
             }
-            .padding(.top, 28)
+            .padding(.top, isTallCanvas ? 16 : 28)
 
             // First-run Account Setup Banner
             if !appState.isAccountConfigured {
@@ -364,7 +399,9 @@ public struct MainView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .adaptiveSurfaceCard(cornerRadius: 16)
 
-            Spacer(minLength: 0)
+            if !isTallCanvas {
+                Spacer(minLength: 0)
+            }
 
             // Optional terminal proxy shortcut bar in RVPN mode
             if appState.mode == .rvpn {
@@ -442,9 +479,14 @@ public struct MainView: View {
                 }
             }
             .padding(.bottom, 2)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 14)
+
+            if isTallCanvas {
+                Spacer(minLength: 0)
+            }
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 14)
     }
 
     // MARK: - Mode Subsections
@@ -796,45 +838,20 @@ private struct LogDrawerView: View {
 
     var body: some View {
         let displayed = filteredEntries
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
+        VStack(spacing: 10) {
+            // Top Header aligned with Left Control Surface Header
+            HStack(spacing: 8) {
                 Label("运行日志", systemImage: "terminal")
                     .font(AppTypography.sectionTitle)
 
+                Text("\(displayed.count) 条")
+                    .font(AppTypography.badge)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .liquidGlassCapsule()
+
                 Spacer()
-
-                Button {
-                    model.autoScrollEnabled.toggle()
-                } label: {
-                    Label(
-                        model.autoScrollEnabled ? "滚动" : "暂停",
-                        systemImage: model.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle"
-                    )
-                }
-                .buttonStyle(UniformCompactPillButtonStyle(isActive: model.autoScrollEnabled, accent: AppDesign.accentBlue))
-                .help(model.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
-
-                Button {
-                    logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
-                } label: {
-                    Label("清空", systemImage: "trash")
-                }
-                .buttonStyle(UniformCompactPillButtonStyle())
-
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(logManager.fullLogText, forType: .string)
-                } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                }
-                .buttonStyle(UniformCompactPillButtonStyle())
-
-                Button {
-                    onExport()
-                } label: {
-                    Label("导出", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(UniformCompactPillButtonStyle())
 
                 Button {
                     onClose()
@@ -846,45 +863,38 @@ private struct LogDrawerView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 28)
-            .padding(.bottom, 10)
 
-            HStack(spacing: 4) {
-                HStack(spacing: 3) {
-                    ForEach(LogFilter.allCases) { filter in
-                        let active = model.logFilter == filter
-                        Button {
-                            withAnimation(AppMotion.tabSwitch) {
-                                model.logFilter = filter
-                            }
-                        } label: {
-                            Text(filter.rawValue)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 4)
-                                .foregroundStyle(active ? .white : .secondary)
-                                .background {
-                                    if active {
-                                        Capsule()
-                                            .fill(AppDesign.accentBlue)
-                                            .matchedGeometryEffect(id: "activeLogFilter", in: filterPillNamespace)
-                                    }
-                                }
-                                .contentShape(Capsule())
+            // Sliding Filter Capsule (clean single row even in Half-Screen tiling)
+            HStack(spacing: 3) {
+                ForEach(LogFilter.allCases) { filter in
+                    let active = model.logFilter == filter
+                    Button {
+                        withAnimation(AppMotion.tabSwitch) {
+                            model.logFilter = filter
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .foregroundStyle(active ? .white : .secondary)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(AppDesign.accentBlue)
+                                        .matchedGeometryEffect(id: "activeLogFilter", in: filterPillNamespace)
+                                }
+                            }
+                            .contentShape(Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(3)
-                .liquidGlassCapsule()
-
-                Spacer()
-                Text("\(displayed.count) 条")
-                    .font(AppTypography.monoLog)
-                    .foregroundStyle(.secondary)
             }
+            .padding(3)
+            .liquidGlassCapsule()
             .padding(.horizontal, 16)
-            .padding(.bottom, 10)
 
+            // Full-Height Adaptive Log Console
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
@@ -902,7 +912,6 @@ private struct LogDrawerView: View {
                 }
                 .adaptiveSurfaceCard(cornerRadius: 14)
                 .padding(.horizontal, 16)
-                .padding(.bottom, 14)
                 .onChange(of: logManager.lastEntryID) { lastID in
                     guard model.autoScrollEnabled, lastID > 0 else { return }
                     if let targetID = displayed.last?.id {
@@ -912,6 +921,57 @@ private struct LogDrawerView: View {
                     }
                 }
             }
+
+            // Bottom Action Bar aligned cleanly on the exact same 34pt baseline as the Left Dock
+            HStack(spacing: 8) {
+                Button {
+                    model.autoScrollEnabled.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: model.autoScrollEnabled ? "arrow.down.to.line.circle.fill" : "pause.circle")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(model.autoScrollEnabled ? "滚动" : "暂停")
+                    }
+                }
+                .buttonStyle(UniformDockButtonStyle(isActive: model.autoScrollEnabled, accent: AppDesign.accentBlue))
+                .help(model.autoScrollEnabled ? "自动滚动中（点击暂停）" : "已暂停自动滚动（点击恢复）")
+
+                Button {
+                    logManager.clear(header: "ZJU Connect for Mac v\(AppState.appVersion) · 日志已清空")
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("清空")
+                    }
+                }
+                .buttonStyle(UniformDockButtonStyle(isActive: false))
+
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(logManager.fullLogText, forType: .string)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("复制")
+                    }
+                }
+                .buttonStyle(UniformDockButtonStyle(isActive: false))
+
+                Button {
+                    onExport()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("导出")
+                    }
+                }
+                .buttonStyle(UniformDockButtonStyle(isActive: false))
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
         }
     }
 
