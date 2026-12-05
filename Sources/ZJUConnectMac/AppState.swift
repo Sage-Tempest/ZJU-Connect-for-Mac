@@ -64,6 +64,9 @@ public final class AppState: ObservableObject {
     @Published public var isRunningDiagnosis = false
     @Published public var isCheckingUpdates = false
     @Published public var updateStatusText: String?
+    @Published public var availableUpdate: ReleaseInfo?
+    @Published public var dismissedUpdateTag: String?
+    @Published public var presentedUpdateRelease: ReleaseInfo?
     @Published public var showGuide = false
     @Published public var showAbout = false
     @Published public var pendingChallenge: PendingChallenge?
@@ -141,6 +144,13 @@ public final class AppState: ObservableObject {
             await self.switchMode(to: initialMode, initial: true)
             if let recovered {
                 self.logManager.append("检测到上次异常退出遗留的系统代理配置，已自动恢复（\(recovered)）")
+            }
+        }
+        if settings.autoCheckUpdates {
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled else { return }
+                await self?.checkForUpdates(interactive: false)
             }
         }
     }
@@ -1224,10 +1234,37 @@ public final class AppState: ObservableObject {
         }
     }
 
+    public var bannerUpdateRelease: ReleaseInfo? {
+        guard let release = availableUpdate, release.tagName != dismissedUpdateTag else {
+            return nil
+        }
+        return release
+    }
+
+    public func dismissUpdateBanner() {
+        dismissedUpdateTag = availableUpdate?.tagName
+    }
+
+    public func presentUpdateSheet(_ release: ReleaseInfo) {
+        let hadOtherSheet = showSettings || showDiagnosis || showGuide || showAbout
+        showSettings = false
+        showDiagnosis = false
+        showGuide = false
+        showAbout = false
+        if hadOtherSheet {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                self?.presentedUpdateRelease = release
+            }
+        } else {
+            presentedUpdateRelease = release
+        }
+    }
+
     public func presentSettings() {
         showDiagnosis = false
         showGuide = false
         showAbout = false
+        presentedUpdateRelease = nil
         showSettings = true
     }
 
@@ -1235,6 +1272,7 @@ public final class AppState: ObservableObject {
         showSettings = false
         showDiagnosis = false
         showAbout = false
+        presentedUpdateRelease = nil
         showGuide = true
     }
 
@@ -1242,6 +1280,7 @@ public final class AppState: ObservableObject {
         showSettings = false
         showDiagnosis = false
         showGuide = false
+        presentedUpdateRelease = nil
         showAbout = true
     }
 
@@ -1261,49 +1300,79 @@ public final class AppState: ObservableObject {
         }
     }
 
-    public func checkForUpdates(showUpToDateAlert: Bool = true) async {
+    public func checkForUpdates(interactive: Bool = true) async {
         guard !isCheckingUpdates else { return }
         isCheckingUpdates = true
-        updateStatusText = "正在检查 GitHub 最新版本..."
+        if interactive {
+            updateStatusText = "正在检查 GitHub 最新版本..."
+        }
         defer { isCheckingUpdates = false }
 
         let outcome = await UpdateCheckService.checkLatestRelease(currentVersion: Self.appVersion)
         switch outcome {
         case .updateAvailable(let current, let latest):
+            availableUpdate = latest
             updateStatusText = "发现新版本 \(latest.tagName)"
             logManager.append("检查更新：发现新版本 \(latest.tagName)（当前 v\(current)）")
-            let sizeHint: String
-            if let bytes = latest.dmgSizeBytes, bytes > 0 {
-                let mb = Double(bytes) / (1024.0 * 1024.0)
-                sizeHint = String(format: "（%.1f MB）", mb)
-            } else {
-                sizeHint = ""
+            if interactive {
+                presentUpdateSheet(latest)
             }
-            activeAlert = AlertMessage(
-                title: "发现新版本 \(latest.tagName)",
-                message: "当前版本：v\(current)\n最新版本：\(latest.name)\(sizeHint)\n\n点击下方按钮可前往 GitHub Releases 下载最新安装包。",
-                linkURL: latest.htmlURL,
-                linkTitle: "前往 GitHub 下载"
-            )
         case .upToDate(let current, let latest):
+            availableUpdate = nil
             updateStatusText = "已是最新版本（v\(current)）"
             logManager.append("检查更新：当前 v\(current) 已是最新版本（GitHub 最新为 \(latest.tagName)）")
-            if showUpToDateAlert {
-                activeAlert = AlertMessage(
+            if interactive {
+                presentNativeModalAlert(
                     title: "已是最新版本",
                     message: "当前运行的 ZJU Connect for Mac v\(current) 已是 GitHub Releases 上的最新版本（\(latest.tagName)）。"
                 )
             }
         case .failed(let reason):
-            updateStatusText = "检查失败，请稍后重试"
-            logManager.append("检查更新失败：\(reason)")
-            activeAlert = AlertMessage(
-                title: "检查更新失败",
-                message: "\(reason)\n\n你也可以直接打开 GitHub Releases 页面手动查看。",
-                isError: true,
-                linkURL: UpdateCheckService.releasesPageURL,
-                linkTitle: "打开 Releases 页面"
-            )
+            if interactive {
+                updateStatusText = "检查失败，请稍后重试"
+                logManager.append("检查更新失败：\(reason)")
+                presentNativeModalAlert(
+                    title: "检查更新失败",
+                    message: "\(reason)\n\n你也可以直接打开 GitHub Releases 页面手动查看。",
+                    isError: true,
+                    linkURL: UpdateCheckService.releasesPageURL,
+                    linkTitle: "打开 Releases 页面"
+                )
+            } else {
+                logManager.append("启动静默检查更新未完成：\(reason)")
+            }
+        }
+    }
+
+    private func presentNativeModalAlert(
+        title: String,
+        message: String,
+        isError: Bool = false,
+        linkURL: URL? = nil,
+        linkTitle: String? = nil
+    ) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = isError ? .warning : .informational
+        if let linkTitle, linkURL != nil {
+            alert.addButton(withTitle: linkTitle)
+            alert.addButton(withTitle: "关闭")
+        } else {
+            alert.addButton(withTitle: "好")
+        }
+
+        if let targetWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: targetWindow) { response in
+                if let linkURL, response == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(linkURL)
+                }
+            }
+        } else {
+            let response = alert.runModal()
+            if let linkURL, response == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(linkURL)
+            }
         }
     }
 
@@ -1311,6 +1380,7 @@ public final class AppState: ObservableObject {
         showSettings = false
         showGuide = false
         showAbout = false
+        presentedUpdateRelease = nil
         showDiagnosis = true
         guard !isRunningDiagnosis else { return }
         isRunningDiagnosis = true

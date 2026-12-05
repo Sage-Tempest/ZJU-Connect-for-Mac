@@ -927,18 +927,44 @@ struct CoreTests {
 
     @Test("AppSettings appearance and accent color decoding defaults and round-trip")
     func appearanceAndAccentSettingsDecode() throws {
-        // Legacy JSON without appearanceMode/accentColorMode falls back safely
+        // Legacy JSON without appearanceMode/accentColorMode/autoCheckUpdates falls back safely
         let legacyJSON = #"{"username":"3200100000"}"#
         let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
         #expect(legacy.appearanceMode == .system)
         #expect(legacy.accentColorMode == .followSystem)
+        #expect(legacy.autoCheckUpdates == true)
 
         var custom = AppSettings()
         custom.appearanceMode = .dark
         custom.accentColorMode = .defaultBlue
+        custom.autoCheckUpdates = false
         let encoded = try JSONEncoder().encode(custom)
         let roundTrip = try JSONDecoder().decode(AppSettings.self, from: encoded)
         #expect(roundTrip.appearanceMode == .dark)
         #expect(roundTrip.accentColorMode == .defaultBlue)
+        #expect(roundTrip.autoCheckUpdates == false)
+    }
+
+    @Test("UpdateCheckService extracts release notes summary cleanly")
+    func updateNotesExtraction() {
+        let markdown = """
+        ## ZJU Connect for Mac v0.2.25-dev (Apple Silicon / arm64)
+
+        > 当前处于开发测试阶段
+
+        ### 更新内容
+        - **检查更新增强**：支持启动静默检查与直接下载 `.dmg`
+        - **平滑动画**：日志面板展开零跳变
+
+        ### 安装方法
+        1. 下载安装包
+        """
+        let summary = UpdateCheckService.extractReleaseNotesSummary(from: markdown)
+        #expect(summary.contains("• 检查更新增强：支持启动静默检查与直接下载 .dmg"))
+        #expect(summary.contains("• 平滑动画：日志面板展开零跳变"))
+        #expect(!summary.contains("下载安装包"))
+
+        let fallback = UpdateCheckService.extractReleaseNotesSummary(from: "")
+        #expect(fallback.contains("GitHub"))
     }
 }

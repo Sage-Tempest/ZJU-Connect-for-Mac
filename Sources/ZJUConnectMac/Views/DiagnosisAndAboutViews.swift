@@ -223,7 +223,7 @@ public struct AboutSheet: View {
 
             HStack(spacing: 10) {
                 Button {
-                    Task { await appState.checkForUpdates(showUpToDateAlert: true) }
+                    Task { await appState.checkForUpdates(interactive: true) }
                 } label: {
                     HStack(spacing: 6) {
                         if appState.isCheckingUpdates {
@@ -238,7 +238,14 @@ public struct AboutSheet: View {
                 .liquidGlassButton()
                 .disabled(appState.isCheckingUpdates)
 
-                if let statusText = appState.updateStatusText {
+                if let available = appState.availableUpdate {
+                    Button {
+                        appState.presentUpdateSheet(available)
+                    } label: {
+                        Label("查看 \(available.tagName)", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(UniformCompactPillButtonStyle(isActive: true))
+                } else if let statusText = appState.updateStatusText {
                     Text(statusText)
                         .font(AppTypography.caption)
                         .foregroundStyle(.secondary)
@@ -273,6 +280,121 @@ public struct AboutSheet: View {
                     .font(AppTypography.caption)
             }
         }
+    }
+}
+
+// MARK: - Rich Update Available Sheet (Changelog + Direct DMG Download)
+
+public struct UpdateAvailableSheet: View {
+    let release: ReleaseInfo
+    @ObservedObject private var theme = ThemeManager.shared
+    @Environment(\.dismiss) private var dismiss
+
+    public init(release: ReleaseInfo) {
+        self.release = release
+    }
+
+    private var summaryText: String {
+        UpdateCheckService.extractReleaseNotesSummary(from: release.body)
+    }
+
+    private var dmgSizeBadge: String? {
+        guard let bytes = release.dmgSizeBytes, bytes > 0 else { return nil }
+        let mb = Double(bytes) / (1024.0 * 1024.0)
+        return String(format: "%.1f MB", mb)
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                EagleMascotView(size: 56, cornerRadius: 14)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("发现新版本 \(release.tagName)")
+                            .font(AppTypography.sheetTitle)
+                        if let dmgSizeBadge {
+                            Text(dmgSizeBadge)
+                                .font(AppTypography.badge)
+                                .foregroundStyle(AppDesign.accentBlue)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .liquidGlassCapsule()
+                        }
+                    }
+                    Text("当前版本 v\(AppState.appVersion) → 最新版本 \(release.name)")
+                        .font(AppTypography.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(12)
+            .adaptiveSurfaceCard(cornerRadius: 16)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Label("本次更新内容", systemImage: "sparkles")
+                    .font(AppTypography.sectionTitle)
+
+                SubtleDivider()
+
+                ScrollView {
+                    Text(summaryText)
+                        .font(AppTypography.body)
+                        .lineSpacing(4)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 2)
+                }
+                .frame(minHeight: 110, maxHeight: 210)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .adaptiveSurfaceCard(cornerRadius: 14)
+
+            if let fileName = release.dmgFileName {
+                Text("安装包文件：\(fileName)（下载完成后双击挂载并拖入「应用程序」覆盖即可）")
+                    .font(AppTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    NSWorkspace.shared.open(release.htmlURL)
+                } label: {
+                    Label("查看 Release 页面", systemImage: "safari")
+                }
+                .liquidGlassButton()
+
+                Spacer()
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text("稍后")
+                }
+                .liquidGlassButton()
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    let target = release.dmgDownloadURL ?? release.htmlURL
+                    NSWorkspace.shared.open(target)
+                    dismiss()
+                } label: {
+                    Label(
+                        release.dmgDownloadURL != nil ? "直接下载安装包" : "前往下载",
+                        systemImage: "arrow.down.circle.fill"
+                    )
+                }
+                .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .fixedSize(horizontal: true, vertical: true)
+        .background { AmbientGlassBackdrop(tone: .idle) }
     }
 }
 

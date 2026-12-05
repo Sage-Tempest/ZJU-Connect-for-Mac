@@ -108,6 +108,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var lastMode: WorkMode = .rvpn
     public var appearanceMode: AppearanceMode = .system
     public var accentColorMode: AccentColorMode = .followSystem
+    public var autoCheckUpdates: Bool = true
 
     // RVPN (zju-connect)
     public var rvpnProtocol: RVPNProtocol = .aTrust
@@ -153,6 +154,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lastMode = try c.decodeIfPresent(WorkMode.self, forKey: .lastMode) ?? .rvpn
         appearanceMode = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         accentColorMode = try c.decodeIfPresent(AccentColorMode.self, forKey: .accentColorMode) ?? .followSystem
+        autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
 
         rvpnProtocol = try c.decodeIfPresent(RVPNProtocol.self, forKey: .rvpnProtocol) ?? .aTrust
         authAccountType = try c.decodeIfPresent(AuthAccountType.self, forKey: .authAccountType) ?? .campus

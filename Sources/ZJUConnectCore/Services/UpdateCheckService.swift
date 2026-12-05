@@ -1,6 +1,7 @@
 import Foundation
 
-public struct ReleaseInfo: Equatable, Sendable {
+public struct ReleaseInfo: Equatable, Sendable, Identifiable {
+    public var id: String { tagName }
     public let tagName: String
     public let name: String
     public let body: String
@@ -208,5 +209,68 @@ public enum UpdateCheckService {
             return lp.localizedStandardCompare(rp) == .orderedAscending ? -1 : 1
         }
         return 0
+    }
+
+    /// Extracts concise, human-readable changelog lines from a GitHub Release markdown body.
+    /// Prefers an explicit `更新内容` / `更新日志` / `What's Changed` / `Changelog` section if present,
+    /// stripping boilerplate install/checksum sections.
+    public static func extractReleaseNotesSummary(from body: String) -> String {
+        let normalized = body.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+
+        let sectionKeywords = ["更新内容", "更新日志", "新特性", "变更", "what's changed", "changelog", "release notes"]
+        var capturing = false
+        var captured: [String] = []
+
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("#") {
+                let heading = trimmed.drop(while: { $0 == "#" || $0 == " " }).lowercased()
+                if capturing {
+                    break
+                }
+                if sectionKeywords.contains(where: { heading.contains($0) }) {
+                    capturing = true
+                    continue
+                }
+            } else if capturing {
+                if !trimmed.isEmpty {
+                    captured.append(cleanMarkdownLine(trimmed))
+                }
+            }
+        }
+
+        if !captured.isEmpty {
+            return captured.joined(separator: "\n")
+        }
+
+        // Fallback: take first meaningful lines (skipping top title / blockquote / code fences)
+        var fallback: [String] = []
+        var inCodeBlock = false
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inCodeBlock.toggle()
+                continue
+            }
+            if inCodeBlock || trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix(">") {
+                continue
+            }
+            fallback.append(cleanMarkdownLine(trimmed))
+            if fallback.count >= 8 { break }
+        }
+
+        return fallback.isEmpty ? "暂无详细更新说明，可点击下方按钮前往 GitHub 查看完整 Release 信息。" : fallback.joined(separator: "\n")
+    }
+
+    private static func cleanMarkdownLine(_ line: String) -> String {
+        var s = line
+        if s.hasPrefix("- ") || s.hasPrefix("* ") {
+            s = "• " + s.dropFirst(2)
+        }
+        s = s.replacingOccurrences(of: "**", with: "")
+        s = s.replacingOccurrences(of: "__", with: "")
+        s = s.replacingOccurrences(of: "`", with: "")
+        return s
     }
 }

@@ -129,6 +129,9 @@ public struct MainView: View {
         .sheet(isPresented: $appState.showAbout) {
             AboutSheet(appState: appState)
         }
+        .sheet(item: $appState.presentedUpdateRelease) { release in
+            UpdateAvailableSheet(release: release)
+        }
         .sheet(item: $appState.pendingChallenge) { challenge in
             switch challenge {
             case .sms:
@@ -286,6 +289,49 @@ public struct MainView: View {
                     .adaptiveSurfaceCard(cornerRadius: 14, tint: AppDesign.warningAmber)
                 }
                 .buttonStyle(.plain)
+                .transition(AppMotion.subtleRise)
+            }
+
+            // Silent Auto-Check Update Banner (non-intrusive; clicking opens changelog & 1-click download)
+            if let update = appState.bannerUpdateRelease {
+                HStack(spacing: 8) {
+                    Button {
+                        appState.presentUpdateSheet(update)
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(AppDesign.accentBlue)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("发现新版本 \(update.tagName)")
+                                    .font(AppTypography.controlLabel)
+                                    .foregroundStyle(.primary)
+                                Text("点击查看更新日志并一键下载安装包")
+                                    .font(AppTypography.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(AppMotion.quickFeedback) {
+                            appState.dismissUpdateBanner()
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(5)
+                    }
+                    .buttonStyle(.plain)
+                    .help("暂不提醒")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .adaptiveSurfaceCard(cornerRadius: 14, tint: AppDesign.accentBlue)
                 .transition(AppMotion.subtleRise)
             }
 

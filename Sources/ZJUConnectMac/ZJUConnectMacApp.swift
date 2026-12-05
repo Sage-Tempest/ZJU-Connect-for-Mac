@@ -509,7 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func menuCheckForUpdates() {
         showMainWindow()
-        Task { await appState.checkForUpdates(showUpToDateAlert: true) }
+        Task { await appState.checkForUpdates(interactive: true) }
     }
 
     @objc private func menuOpenDiagnosis() {

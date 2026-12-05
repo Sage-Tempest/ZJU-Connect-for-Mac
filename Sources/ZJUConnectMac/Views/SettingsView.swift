@@ -338,7 +338,13 @@ public struct SettingsView: View {
             }
 
             settingsCard(title: "软件版本与更新") {
-                HStack(spacing: 10) {
+                toggleRow(
+                    "启动时自动检查更新",
+                    subtitle: "打开应用时静默检查 GitHub 新版本，仅发现更新时在主界面轻提示",
+                    isOn: $model.draft.autoCheckUpdates
+                )
+                SubtleDivider()
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("当前版本 v\(AppState.appVersion)")
                             .font(AppTypography.controlLabel)
@@ -348,8 +354,16 @@ public struct SettingsView: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    if let available = appState.availableUpdate {
+                        Button {
+                            appState.presentUpdateSheet(available)
+                        } label: {
+                            Label("查看 \(available.tagName)", systemImage: "arrow.down.circle")
+                        }
+                        .buttonStyle(UniformCompactPillButtonStyle(isActive: true))
+                    }
                     Button {
-                        Task { await appState.checkForUpdates(showUpToDateAlert: true) }
+                        Task { await appState.checkForUpdates(interactive: true) }
                     } label: {
                         HStack(spacing: 5) {
                             if appState.isCheckingUpdates {
