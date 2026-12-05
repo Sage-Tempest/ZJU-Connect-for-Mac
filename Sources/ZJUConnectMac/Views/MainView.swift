@@ -52,6 +52,7 @@ private final class LogDrawerModel: ObservableObject {
 
 public struct MainView: View {
     @ObservedObject var appState: AppState
+    @ObservedObject private var theme = ThemeManager.shared
     @StateObject private var uiModel = MainUIModel()
     @Namespace private var modePillNamespace
 
@@ -65,15 +66,15 @@ public struct MainView: View {
 
             GeometryReader { geo in
                 if appState.showLogDrawer {
-                    // Continuous pixel-exact transition between scaled compact (down to 371x539) and full expanded (780x616+):
-                    // When height < 616 (only during open/close animation from a scaled-down compact window),
-                    // the left control panel smoothly scales down proportionally so there is ZERO 1px jump at either end!
+                    // Seamless horizontal-only drawer slide:
+                    // Left control panel stays pixel-locked at 424pt (or proportional 53:77 width when height < 616)
+                    // throughout the entire open/close animation while the log drawer glides cleanly out/in.
                     let baseW: CGFloat = 424
                     let baseH: CGFloat = 616
                     let transitionScale = min(1.0, geo.size.height / baseH)
                     let leftColumnWidth: CGFloat = transitionScale < 0.999
                         ? (baseW * transitionScale).rounded()
-                        : min(432, max(376, (geo.size.width * 0.42).rounded()))
+                        : baseW
                     let remainingWidth = max(0, geo.size.width - leftColumnWidth - 1)
 
                     HStack(spacing: 0) {
@@ -96,7 +97,7 @@ public struct MainView: View {
                                 onExport: { appState.exportLogs() },
                                 onClose: { appState.setLogDrawer(false) }
                             )
-                            .frame(width: max(360, remainingWidth), height: geo.size.height)
+                            .frame(width: max(355, remainingWidth), height: geo.size.height)
                             .frame(width: remainingWidth, height: geo.size.height, alignment: .leading)
                             .clipped()
                         }
@@ -127,7 +128,7 @@ public struct MainView: View {
             GuideSheet(appState: appState)
         }
         .sheet(isPresented: $appState.showAbout) {
-            AboutSheet()
+            AboutSheet(appState: appState)
         }
         .sheet(item: $appState.pendingChallenge) { challenge in
             switch challenge {
@@ -221,7 +222,7 @@ public struct MainView: View {
         VStack(spacing: 14) {
             // Top Brand & Glass Toolbar (always aligned on the exact same top baseline as LogDrawerView)
             HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage)
+                Image(nsImage: theme.headerIconImage ?? NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
@@ -843,6 +844,7 @@ public struct MainView: View {
 /// while incurring ZERO SwiftUI re-renders when the log drawer is collapsed.
 private struct LogDrawerView: View {
     @ObservedObject var logManager: LogManager
+    @ObservedObject private var theme = ThemeManager.shared
     let onExport: () -> Void
     let onClose: () -> Void
 

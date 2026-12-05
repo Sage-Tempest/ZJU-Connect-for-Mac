@@ -19,6 +19,21 @@ public enum RVPNProtocol: String, CaseIterable, Codable, Identifiable, Sendable 
     }
 }
 
+public enum AppearanceMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case system = "跟随系统"
+    case light = "浅色"
+    case dark = "深色"
+
+    public var id: String { rawValue }
+}
+
+public enum AccentColorMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case followSystem = "跟随系统"
+    case defaultBlue = "默认蓝色"
+
+    public var id: String { rawValue }
+}
+
 public enum AuthAccountType: String, CaseIterable, Codable, Identifiable, Sendable {
     case campus = "上网账号"
     case idc = "IDC 运维账号"
@@ -91,6 +106,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var autoStart: Bool = false
     public var connectAfterStart: Bool = false
     public var lastMode: WorkMode = .rvpn
+    public var appearanceMode: AppearanceMode = .system
+    public var accentColorMode: AccentColorMode = .followSystem
 
     // RVPN (zju-connect)
     public var rvpnProtocol: RVPNProtocol = .aTrust
@@ -134,6 +151,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? false
         connectAfterStart = try c.decodeIfPresent(Bool.self, forKey: .connectAfterStart) ?? false
         lastMode = try c.decodeIfPresent(WorkMode.self, forKey: .lastMode) ?? .rvpn
+        appearanceMode = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
+        accentColorMode = try c.decodeIfPresent(AccentColorMode.self, forKey: .accentColorMode) ?? .followSystem
 
         rvpnProtocol = try c.decodeIfPresent(RVPNProtocol.self, forKey: .rvpnProtocol) ?? .aTrust
         authAccountType = try c.decodeIfPresent(AuthAccountType.self, forKey: .authAccountType) ?? .campus

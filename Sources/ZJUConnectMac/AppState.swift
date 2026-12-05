@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "0.2.23-dev"
+    public static let appVersion = "0.2.24-dev"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -62,6 +62,8 @@ public final class AppState: ObservableObject {
     @Published public var showSettings = false
     @Published public var showDiagnosis = false
     @Published public var isRunningDiagnosis = false
+    @Published public var isCheckingUpdates = false
+    @Published public var updateStatusText: String?
     @Published public var showGuide = false
     @Published public var showAbout = false
     @Published public var pendingChallenge: PendingChallenge?
@@ -126,6 +128,7 @@ public final class AppState: ObservableObject {
     public func startIfNeeded() {
         guard !hasStarted else { return }
         hasStarted = true
+        ThemeManager.shared.apply(appearance: settings.appearanceMode, accentMode: settings.accentColorMode)
         requestNotificationPermissionIfBundled()
         let initialMode = settings.lastMode
         Task { [weak self] in
@@ -215,6 +218,7 @@ public final class AppState: ObservableObject {
         self.settings = newSettings
         self.password = newPassword
         settingsStore.save(newSettings)
+        ThemeManager.shared.apply(appearance: newSettings.appearanceMode, accentMode: newSettings.accentColorMode)
         let savedToKeychain = keychainService.savePassword(newPassword)
         let autoStartWarning = AutoStartService.setEnabled(newSettings.autoStart)
         logManager.append("设置已保存")
@@ -1254,6 +1258,52 @@ public final class AppState: ObservableObject {
                     Task { await self.refreshInterfaces() }
                 }
             }
+        }
+    }
+
+    public func checkForUpdates(showUpToDateAlert: Bool = true) async {
+        guard !isCheckingUpdates else { return }
+        isCheckingUpdates = true
+        updateStatusText = "正在检查 GitHub 最新版本..."
+        defer { isCheckingUpdates = false }
+
+        let outcome = await UpdateCheckService.checkLatestRelease(currentVersion: Self.appVersion)
+        switch outcome {
+        case .updateAvailable(let current, let latest):
+            updateStatusText = "发现新版本 \(latest.tagName)"
+            logManager.append("检查更新：发现新版本 \(latest.tagName)（当前 v\(current)）")
+            let sizeHint: String
+            if let bytes = latest.dmgSizeBytes, bytes > 0 {
+                let mb = Double(bytes) / (1024.0 * 1024.0)
+                sizeHint = String(format: "（%.1f MB）", mb)
+            } else {
+                sizeHint = ""
+            }
+            activeAlert = AlertMessage(
+                title: "发现新版本 \(latest.tagName)",
+                message: "当前版本：v\(current)\n最新版本：\(latest.name)\(sizeHint)\n\n点击下方按钮可前往 GitHub Releases 下载最新安装包。",
+                linkURL: latest.htmlURL,
+                linkTitle: "前往 GitHub 下载"
+            )
+        case .upToDate(let current, let latest):
+            updateStatusText = "已是最新版本（v\(current)）"
+            logManager.append("检查更新：当前 v\(current) 已是最新版本（GitHub 最新为 \(latest.tagName)）")
+            if showUpToDateAlert {
+                activeAlert = AlertMessage(
+                    title: "已是最新版本",
+                    message: "当前运行的 ZJU Connect for Mac v\(current) 已是 GitHub Releases 上的最新版本（\(latest.tagName)）。"
+                )
+            }
+        case .failed(let reason):
+            updateStatusText = "检查失败，请稍后重试"
+            logManager.append("检查更新失败：\(reason)")
+            activeAlert = AlertMessage(
+                title: "检查更新失败",
+                message: "\(reason)\n\n你也可以直接打开 GitHub Releases 页面手动查看。",
+                isError: true,
+                linkURL: UpdateCheckService.releasesPageURL,
+                linkTitle: "打开 Releases 页面"
+            )
         }
     }
 

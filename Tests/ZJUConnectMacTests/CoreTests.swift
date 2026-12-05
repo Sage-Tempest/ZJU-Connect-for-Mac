@@ -913,4 +913,32 @@ struct CoreTests {
         )
         #expect(SystemProxyService.isSnapshotProxyAlive(badSnapshot) == false)
     }
+
+    @Test("UpdateCheckService semantic version comparison")
+    func updateVersionComparison() {
+        #expect(UpdateCheckService.isNewerVersion("v0.2.24-dev", than: "0.2.23-dev") == true)
+        #expect(UpdateCheckService.isNewerVersion("v0.2.24-dev", than: "0.2.24-dev") == false)
+        #expect(UpdateCheckService.isNewerVersion("v0.2.23-dev", than: "0.2.24-dev") == false)
+        #expect(UpdateCheckService.isNewerVersion("v0.2.24", than: "0.2.24-dev") == true)
+        #expect(UpdateCheckService.isNewerVersion("v0.2.24-dev", than: "0.2.24") == false)
+        #expect(UpdateCheckService.isNewerVersion("v0.3.0-dev", than: "0.2.99") == true)
+        #expect(UpdateCheckService.isNewerVersion("v1.0.0", than: "0.9.9-beta") == true)
+    }
+
+    @Test("AppSettings appearance and accent color decoding defaults and round-trip")
+    func appearanceAndAccentSettingsDecode() throws {
+        // Legacy JSON without appearanceMode/accentColorMode falls back safely
+        let legacyJSON = #"{"username":"3200100000"}"#
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.appearanceMode == .system)
+        #expect(legacy.accentColorMode == .followSystem)
+
+        var custom = AppSettings()
+        custom.appearanceMode = .dark
+        custom.accentColorMode = .defaultBlue
+        let encoded = try JSONEncoder().encode(custom)
+        let roundTrip = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        #expect(roundTrip.appearanceMode == .dark)
+        #expect(roundTrip.accentColorMode == .defaultBlue)
+    }
 }

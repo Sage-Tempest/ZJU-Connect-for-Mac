@@ -34,11 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let compactMinSize = NSSize(width: 371, height: 539)    // 7x
     private let compactMaxSize = NSSize(width: 583, height: 847)    // 11x
 
-    private let expandedMinSize = NSSize(width: 780, height: 616)
+    private let expandedMinSize = NSSize(width: 780, height: 539)
     private let expandedMaxSize = NSSize(width: 1440, height: 960)
 
-    private var lastCompactSize = NSSize(width: 424, height: 616)
-    private var lastExpandedSize = NSSize(width: 900, height: 616)
+    private var lastExpandedWidth: CGFloat = 900
     private var shouldStartMinimized = false
     private var isQuitting = false
     private var isSecondaryInstance = false
@@ -62,6 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        ThemeManager.shared.captureDefaultBundleIconIfNeeded()
+        ThemeManager.shared.apply(
+            appearance: appState.settings.appearanceMode,
+            accentMode: appState.settings.accentColorMode
+        )
         setupMainMenu()
         setupMainWindow()
         setupStatusBarItem()
@@ -166,39 +170,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         isAnimatingDrawer = true
 
         if open {
-            if currentContentSize.width < expandedMinSize.width {
-                lastCompactSize = currentContentSize
-            }
-
-            // Relax constraints cleanly during animation; SwiftUI will NOT fight us because sizingOptions == []!
+            // Relax constraints cleanly during horizontal expansion; SwiftUI will NOT fight us (sizingOptions == []).
             window.contentResizeIncrements = NSSize(width: 1, height: 1)
             window.contentMinSize = compactMinSize
             window.contentMaxSize = expandedMaxSize
             appState.showLogDrawer = true
 
-            var targetContentW = min(expandedMaxSize.width, max(expandedMinSize.width, lastExpandedSize.width))
-            var targetContentH = min(expandedMaxSize.height, max(expandedMinSize.height, lastExpandedSize.height))
+            // Strictly preserve current vertical height so drawer expansion is a seamless horizontal slide!
+            var targetContentW = min(expandedMaxSize.width, max(expandedMinSize.width, lastExpandedWidth))
+            let targetContentH = min(expandedMaxSize.height, max(expandedMinSize.height, currentContentSize.height))
             var targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetContentW, height: targetContentH)))
 
             var originX = currentFrame.origin.x
-            var originY = currentFrame.maxY - targetFrame.height
             if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
                 if targetFrame.width > visible.width - 24 {
                     targetContentW = max(expandedMinSize.width, visible.width - 24)
+                    targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetContentW, height: targetContentH)))
                 }
-                if targetFrame.height > visible.height - 24 {
-                    targetContentH = max(expandedMinSize.height, visible.height - 24)
-                }
-                targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: targetContentW, height: targetContentH)))
                 let overflowRight = (originX + targetFrame.width) - (visible.maxX - 12)
                 if overflowRight > 0 {
                     originX = max(visible.minX + 12, originX - overflowRight)
                 }
-                originY = currentFrame.maxY - targetFrame.height
-                if originY < visible.minY + 12 {
-                    originY = visible.minY + 12
-                }
             }
+            let originY = currentFrame.maxY - targetFrame.height
             let finalFrame = NSRect(x: originX, y: originY, width: targetFrame.width, height: targetFrame.height)
 
             NSAnimationContext.runAnimationGroup({ ctx in
@@ -214,11 +208,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             })
         } else {
             if currentContentSize.width >= expandedMinSize.width {
-                lastExpandedSize = currentContentSize
+                lastExpandedWidth = currentContentSize.width
             }
 
-            let clampedW = min(compactMaxSize.width, max(compactMinSize.width, lastCompactSize.width))
-            let exactH = min(compactMaxSize.height, max(compactMinSize.height, (clampedW * aspectUnitH / aspectUnitW).rounded()))
+            // Strictly preserve current vertical height (within compact bounds) and match exact 53:77 width!
+            let exactH = min(compactMaxSize.height, max(compactMinSize.height, currentContentSize.height))
             let exactW = min(compactMaxSize.width, max(compactMinSize.width, (exactH * aspectUnitW / aspectUnitH).rounded()))
             let targetFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: exactW, height: exactH)))
 
@@ -293,6 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(makeMenuItem("关于 ZJU Connect for Mac", action: #selector(menuOpenAbout)))
+        appMenu.addItem(makeMenuItem("检查更新...", action: #selector(menuCheckForUpdates)))
         appMenu.addItem(.separator())
         appMenu.addItem(makeMenuItem("设置...", action: #selector(menuOpenSettings), key: ","))
         appMenu.addItem(.separator())
@@ -459,6 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(makeMenuItem("设置...", action: #selector(menuOpenSettings)))
         menu.addItem(makeMenuItem("使用指南...", action: #selector(menuOpenGuide)))
         menu.addItem(makeMenuItem("网络诊断", action: #selector(menuOpenDiagnosis)))
+        menu.addItem(makeMenuItem("检查更新...", action: #selector(menuCheckForUpdates)))
 
         menu.addItem(.separator())
 
@@ -484,6 +480,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuOpenAbout() {
         showMainWindow()
         appState.presentAbout()
+    }
+
+    @objc private func menuCheckForUpdates() {
+        showMainWindow()
+        Task { await appState.checkForUpdates(showUpToDateAlert: true) }
     }
 
     @objc private func menuOpenDiagnosis() {

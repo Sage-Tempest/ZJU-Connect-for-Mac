@@ -6,6 +6,7 @@ import ZJUConnectCore
 
 public struct DiagnosisSheet: View {
     @ObservedObject var appState: AppState
+    @ObservedObject private var theme = ThemeManager.shared
     @Environment(\.dismiss) private var dismiss
     private static let ciContext = CIContext()
 
@@ -133,20 +134,13 @@ public struct DiagnosisSheet: View {
 }
 
 private struct EagleMascotView: View {
+    @ObservedObject private var theme = ThemeManager.shared
     let size: CGFloat
     let cornerRadius: CGFloat
 
-    private static let cachedImage: NSImage? = {
-        if let url = BinaryLocator.locateResource(subpath: "Icons/EagleMascot.jpeg"),
-           let img = NSImage(contentsOf: url) {
-            return img
-        }
-        return NSApp.applicationIconImage
-    }()
-
     var body: some View {
         Group {
-            if let img = Self.cachedImage {
+            if let img = theme.mascotImage ?? NSApp.applicationIconImage {
                 Image(nsImage: img)
                     .resizable()
                     .interpolation(.high)
@@ -166,7 +160,13 @@ private struct EagleMascotView: View {
 }
 
 public struct AboutSheet: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject private var theme = ThemeManager.shared
     @Environment(\.dismiss) private var dismiss
+
+    public init(appState: AppState) {
+        self.appState = appState
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -221,7 +221,30 @@ public struct AboutSheet: View {
                 .font(AppTypography.caption)
                 .foregroundStyle(.secondary)
 
-            HStack {
+            HStack(spacing: 10) {
+                Button {
+                    Task { await appState.checkForUpdates(showUpToDateAlert: true) }
+                } label: {
+                    HStack(spacing: 6) {
+                        if appState.isCheckingUpdates {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                        }
+                        Text(appState.isCheckingUpdates ? "检查中..." : "检查更新")
+                    }
+                }
+                .liquidGlassButton()
+                .disabled(appState.isCheckingUpdates)
+
+                if let statusText = appState.updateStatusText {
+                    Text(statusText)
+                        .font(AppTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
                 Spacer()
                 Button {
                     dismiss()
@@ -314,6 +337,7 @@ private final class GuideTopicModel: ObservableObject {
 
 public struct GuideSheet: View {
     @ObservedObject var appState: AppState
+    @ObservedObject private var theme = ThemeManager.shared
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = GuideTopicModel()
     @Namespace private var guidePillNamespace

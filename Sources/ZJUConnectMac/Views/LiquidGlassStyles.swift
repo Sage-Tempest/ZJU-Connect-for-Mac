@@ -4,10 +4,16 @@ import AppKit
 // MARK: - Unified macOS Design Tokens (Aligned with Apple macOS Tahoe HIG)
 
 public enum AppDesign {
-    /// Refined ZJU Sapphire primary brand accent
-    public static let accentBlue = Color(red: 0.05, green: 0.43, blue: 0.86)
-    public static let brandDeepBlue = Color(red: 0.02, green: 0.25, blue: 0.58)
-    public static let brandBrightBlue = Color(red: 0.08, green: 0.51, blue: 0.88)
+    /// Dynamic primary accent: default ZJU Sapphire when macOS is Multicolor or locked to Default Blue,
+    /// or live macOS system accent color when following System Accent.
+    @MainActor
+    public static var accentBlue: Color { ThemeManager.shared.accentColor }
+
+    @MainActor
+    public static var brandDeepBlue: Color { ThemeManager.shared.brandDeepColor }
+
+    @MainActor
+    public static var brandBrightBlue: Color { ThemeManager.shared.brandBrightColor }
 
     /// Balanced semantic palette (comfortable contrast in both Light & Dark Mode)
     public static let successGreen = Color(red: 0.09, green: 0.65, blue: 0.46)
@@ -18,6 +24,7 @@ public enum AppDesign {
     /// Adaptive code-block fill legible in both Light and Dark Mode
     public static let codeBlockBackground = Color.primary.opacity(0.06)
 
+    @MainActor
     public static var brandGradient: LinearGradient {
         LinearGradient(
             colors: [brandDeepBlue, brandBrightBlue],
@@ -66,29 +73,35 @@ public enum AppMotion {
 // MARK: - Unified Brand Icon Badge & Sheet Header
 
 public struct AppIconBadge: View {
+    @ObservedObject private var theme = ThemeManager.shared
     let systemName: String
     let size: CGFloat
     let cornerRadius: CGFloat
-    let tintGradient: LinearGradient
+    let customGradient: LinearGradient?
 
     public init(
         systemName: String,
         size: CGFloat = 38,
         cornerRadius: CGFloat = 10,
-        tintGradient: LinearGradient = AppDesign.brandGradient
+        tintGradient: LinearGradient? = nil
     ) {
         self.systemName = systemName
         self.size = size
         self.cornerRadius = cornerRadius
-        self.tintGradient = tintGradient
+        self.customGradient = tintGradient
     }
 
     public var body: some View {
+        let gradient = customGradient ?? LinearGradient(
+            colors: [theme.brandDeepColor, theme.brandBrightColor],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(tintGradient)
+                .fill(gradient)
                 .frame(width: size, height: size)
-                .shadow(color: AppDesign.accentBlue.opacity(0.20), radius: 5, x: 0, y: 2)
+                .shadow(color: theme.accentColor.opacity(0.22), radius: 5, x: 0, y: 2)
 
             Image(systemName: systemName)
                 .font(.system(size: size * 0.45, weight: .semibold))
@@ -265,16 +278,18 @@ public struct LiquidGlassCapsuleModifier: ViewModifier {
 public struct UniformDockButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
+    @ObservedObject private var theme = ThemeManager.shared
     let isActive: Bool
-    let accent: Color
+    let customAccent: Color?
 
-    public init(isActive: Bool, accent: Color = AppDesign.accentBlue) {
+    public init(isActive: Bool, accent: Color? = nil) {
         self.isActive = isActive
-        self.accent = accent
+        self.customAccent = accent
     }
 
     public func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed && isEnabled
+        let accent = customAccent ?? theme.accentColor
         configuration.label
             .font(AppTypography.buttonLabel)
             .foregroundStyle(isActive ? Color.white : Color.primary)
@@ -330,16 +345,18 @@ public struct UniformDockButtonStyle: ButtonStyle {
 public struct UniformCompactPillButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
+    @ObservedObject private var theme = ThemeManager.shared
     let isActive: Bool
-    let accent: Color
+    let customAccent: Color?
 
-    public init(isActive: Bool = false, accent: Color = AppDesign.accentBlue) {
+    public init(isActive: Bool = false, accent: Color? = nil) {
         self.isActive = isActive
-        self.accent = accent
+        self.customAccent = accent
     }
 
     public func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed && isEnabled
+        let accent = customAccent ?? theme.accentColor
         configuration.label
             .font(AppTypography.captionMedium)
             .foregroundStyle(isActive ? Color.white : Color.primary)
@@ -426,23 +443,25 @@ public enum UniformActionButtonSize {
 public struct UniformActionButtonStyle: ButtonStyle {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
+    @ObservedObject private var theme = ThemeManager.shared
 
     let prominent: Bool
-    let tint: Color
+    let customTint: Color?
     let size: UniformActionButtonSize
 
     public init(
         prominent: Bool,
-        tint: Color = AppDesign.accentBlue,
+        tint: Color? = nil,
         size: UniformActionButtonSize = .regular
     ) {
         self.prominent = prominent
-        self.tint = tint
+        self.customTint = tint
         self.size = size
     }
 
     public func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed && isEnabled
+        let tint = customTint ?? theme.accentColor
         configuration.label
             .font(size == .large ? AppTypography.primaryButton : (size == .small ? AppTypography.captionMedium : AppTypography.buttonLabel))
             .foregroundStyle(prominent ? Color.white : Color.primary)
@@ -515,7 +534,7 @@ public extension View {
     }
 
     func liquidGlassProminentButton(
-        tint: Color = AppDesign.accentBlue,
+        tint: Color? = nil,
         size: UniformActionButtonSize = .regular
     ) -> some View {
         self.buttonStyle(UniformActionButtonStyle(prominent: true, tint: tint, size: size))
@@ -530,6 +549,7 @@ public extension View {
 
 public struct AmbientGlassBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var theme = ThemeManager.shared
 
     public enum Tone {
         case idle
@@ -576,7 +596,7 @@ public struct AmbientGlassBackdrop: View {
     private var primaryGlow: Color {
         switch tone {
         case .idle:
-            return AppDesign.accentBlue
+            return theme.accentColor
         case .connecting:
             return AppDesign.warningAmber
         case .connected:
@@ -589,11 +609,11 @@ public struct AmbientGlassBackdrop: View {
     private var secondaryGlow: Color {
         switch tone {
         case .idle:
-            return AppDesign.proxyViolet
+            return theme.isUsingCustomSystemAccent ? theme.brandBrightColor : AppDesign.proxyViolet
         case .connecting:
-            return AppDesign.accentBlue
+            return theme.accentColor
         case .connected:
-            return AppDesign.accentBlue
+            return theme.accentColor
         case .warning:
             return AppDesign.dangerRed
         }

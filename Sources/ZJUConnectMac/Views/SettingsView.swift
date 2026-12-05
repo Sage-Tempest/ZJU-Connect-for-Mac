@@ -58,6 +58,7 @@ private final class PortForwardingDraftModel: ObservableObject {
 
 public struct SettingsView: View {
     @ObservedObject var appState: AppState
+    @ObservedObject private var theme = ThemeManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @StateObject private var model: SettingsDraftModel
@@ -289,6 +290,39 @@ public struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            settingsCard(
+                title: "外观与主题",
+                subtitle: "支持深浅外观切换，以及跟随 macOS 系统强调色（同步调整界面与应用图标色调）"
+            ) {
+                labeledFieldRow("外观模式") {
+                    Picker("", selection: $model.draft.appearanceMode) {
+                        ForEach(AppearanceMode.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                }
+
+                SubtleDivider()
+
+                labeledFieldRow("主题色") {
+                    Picker("", selection: $model.draft.accentColorMode) {
+                        ForEach(AccentColorMode.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                }
+
+                let sysAccentName = ThemeManager.systemAccentDisplayName(for: ThemeManager.currentSystemAccentPreferenceCode())
+                Text("当前 macOS 强调色：\(sysAccentName)。当系统为默认多色时保持求是蓝，选定其他强调色时界面与应用图标同步跟随。")
+                    .font(AppTypography.caption)
+                    .lineSpacing(2)
+                    .foregroundStyle(.secondary)
+            }
+
             settingsCard(title: "启动行为") {
                 toggleRow(
                     "开机启动（静默驻留菜单栏）",
@@ -301,6 +335,35 @@ public struct SettingsView: View {
                     subtitle: "打开应用时自动按上次模式建立连接",
                     isOn: $model.draft.connectAfterStart
                 )
+            }
+
+            settingsCard(title: "软件版本与更新") {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("当前版本 v\(AppState.appVersion)")
+                            .font(AppTypography.controlLabel)
+                        Text(appState.updateStatusText ?? "联动 GitHub Releases 检测新版本")
+                            .font(AppTypography.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        Task { await appState.checkForUpdates(showUpToDateAlert: true) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if appState.isCheckingUpdates {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                            Text(appState.isCheckingUpdates ? "检查中..." : "检查更新")
+                        }
+                    }
+                    .buttonStyle(UniformCompactPillButtonStyle())
+                    .disabled(appState.isCheckingUpdates)
+                }
             }
         }
     }
