@@ -67,18 +67,18 @@ public struct MainView: View {
             GeometryReader { geo in
                 if appState.showLogDrawer {
                     // Seamless 0-pixel-jump horizontal drawer slide across ALL heights (539..847+):
-                    // Left control panel keeps the EXACT same proportional scale & layout as compact mode,
-                    // while the right log drawer (including the live network & proxy overview) glides out cleanly.
+                    // Because GeometryReader uses .ignoresSafeArea(.all), geo.size matches window contentRect
+                    // 1:1 (exact 53:77 ratio in compact mode), so leftScale and leftColumnWidth are pixel-identical
+                    // before, during, and after expanding/collapsing the log drawer.
                     let baseW: CGFloat = 424
                     let baseH: CGFloat = 616
-                    let minCompactScale: CGFloat = 539.0 / 616.0
                     let maxCompactScale: CGFloat = 847.0 / 616.0
-                    let leftScale = min(maxCompactScale, max(minCompactScale, geo.size.height / baseH))
+                    let leftScale = min(maxCompactScale, geo.size.height / baseH)
                     let leftColumnWidth = (baseW * leftScale).rounded()
                     let remainingWidth = max(0, geo.size.width - leftColumnWidth - 1)
 
                     HStack(spacing: 0) {
-                        controlSurface(topSafePadding: 28)
+                        controlSurface(topSafePadding: 36)
                             .frame(width: baseW, height: baseH)
                             .scaleEffect(leftScale, anchor: .center)
                             .frame(width: leftColumnWidth, height: geo.size.height, alignment: .center)
@@ -90,6 +90,8 @@ public struct MainView: View {
                             LogDrawerView(
                                 logManager: appState.logManager,
                                 overview: logOverviewSnapshot,
+                                topPadding: (36 * leftScale).rounded(),
+                                bottomPadding: (16 * leftScale).rounded(),
                                 onExport: { appState.exportLogs() },
                                 onClose: { appState.setLogDrawer(false) }
                             )
@@ -106,12 +108,13 @@ public struct MainView: View {
                     let baseH: CGFloat = 616
                     let scale = min(geo.size.width / baseW, geo.size.height / baseH)
 
-                    controlSurface(topSafePadding: 28)
+                    controlSurface(topSafePadding: 36)
                         .frame(width: baseW, height: baseH)
                         .scaleEffect(scale, anchor: .center)
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
+            .ignoresSafeArea(.all)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $appState.showSettings) {
@@ -832,6 +835,8 @@ private struct LogDrawerView: View {
     @ObservedObject var logManager: LogManager
     @ObservedObject private var theme = ThemeManager.shared
     let overview: LogOverviewSnapshot
+    let topPadding: CGFloat
+    let bottomPadding: CGFloat
     let onExport: () -> Void
     let onClose: () -> Void
 
@@ -864,7 +869,7 @@ private struct LogDrawerView: View {
                 .help("收起运行日志面板 (⌘L)")
             }
             .padding(.horizontal, 16)
-            .padding(.top, 28)
+            .padding(.top, topPadding)
 
             // Sliding Filter Capsule (clean single row even in Half-Screen tiling)
             HStack(spacing: 3) {
@@ -1009,7 +1014,7 @@ private struct LogDrawerView: View {
                 .buttonStyle(UniformDockButtonStyle(isActive: false))
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.bottom, bottomPadding)
         }
     }
 
