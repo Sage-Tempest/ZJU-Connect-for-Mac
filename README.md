@@ -5,13 +5,13 @@
 
   <p>
     <strong>原生 macOS（Apple Silicon）的 ZJU 校园网客户端</strong><br/>
-    轻量原生体验 · 一键校外 RVPN · 网页认证 · 有线 L2TP · 与 Clash 无缝共存
+    轻量原生体验 · 一键校外 RVPN · 网页认证 · 有线 L2TP · 与本地代理无缝共存
   </p>
 
   <p>
     <img alt="Platform" src="https://img.shields.io/badge/macOS-13.0%2B%20(Apple%20Silicon)-0D6EDB?style=flat-square&logo=apple&logoColor=white" />
     <img alt="Swift" src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" />
-    <img alt="Version" src="https://img.shields.io/badge/Version-v0.2.22--dev-1482E0?style=flat-square" />
+    <img alt="Version" src="https://img.shields.io/badge/Version-v0.2.23--dev-1482E0?style=flat-square" />
     <img alt="License" src="https://img.shields.io/badge/License-LGPL--3.0-17A675?style=flat-square" />
   </p>
 </div>
@@ -25,7 +25,7 @@
 
 - [一、我该选哪种工作模式？](#一我该选哪种工作模式)
 - [二、快速上手（3 步连上校内网）](#二快速上手3-步连上校内网)
-- [三、与 Clash 等代理工具完美共存](#三与-clash-等代理工具完美共存)
+- [三、与其他本地代理工具完美共存](#三与其他本地代理工具完美共存)
 - [四、终端、SSH 与实验室服务器指引](#四终端ssh-与实验室服务器指引)
 - [五、校园有线网 L2TP 与静态路由](#五校园有线网-l2tp-与静态路由)
 - [六、核心特性与安全隐私设计](#六核心特性与安全隐私设计)
@@ -41,7 +41,7 @@
 
 | 你当前的场景 | 推荐模式 | 能做什么 |
 | :--- | :--- | :--- |
-| **在校外 / 用手机热点**，想访问 CC98、NexusHD、浙大图书馆、校内系统或连实验室服务器 | **RVPN** | 通过 `zju-connect` 接入浙大 RVPN，支持系统代理分流、与 Clash 共存、或开启 TUN 全局直通终端/SSH |
+| **在校外 / 用手机热点**，想访问 CC98、NexusHD、浙大图书馆、校内系统或连实验室服务器 | **RVPN** | 通过 `zju-connect` 接入浙大 RVPN，支持系统代理分流、与其他本地代理共存、或开启 TUN 全局直通终端/SSH |
 | **在校内**，刚连上 `ZJUWLAN` 或插上宿舍网线，需要认证联网 | **网页认证登录** | 无需打开浏览器弹窗，一键完成校园网登录/注销（支持主校区、海宁国际校区及自定义门户） |
 | **在校内有线网**，想使用系统原生 L2TP 拨号 + 校网直连加速 | **有线网 L2TP** | 自动配置无 IPsec 的 `l2tpnoipsec`、生成安装描述文件，并可一键添加 11 条浙大校网静态路由 |
 
@@ -81,18 +81,18 @@
 
 ---
 
-## 三、与 Clash 等代理工具完美共存
+## 三、与其他本地代理工具完美共存
 
 不用手写任何复杂分流规则，即可同时访问**浙大内网 / 学术数据库**与**其他网络**：
 
-1. 确保你的本地代理工具（如 Clash 等）已开启本地 HTTP / 混合代理端口（例如默认 `7890`）。
+1. 确保你的本地代理工具已开启本地 HTTP / 混合代理端口（例如 `7890`）。
 2. 打开本软件 **「设置」→「代理共存」**，勾选 **「非校网流量转发给上游 HTTP 代理」**。
 3. 点击 **「自动检测」**（或手动填写如 `http://127.0.0.1:7890`），点击 **「应用」** 后连接 RVPN。
 
 **内置智能容错中继（不断网保护）**：
 - 命中浙大内网及校内采购的学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 **RVPN**，其余流量自动转交给上游代理。
-- 如果上游代理**没开或中途被关闭**，内置中继会在毫秒内自动将非校网流量切换为**直连**并提醒你，不会卡死断网；之后重新打开 Clash 会自动无缝切回，无需重连 RVPN。
-- 如果你在 Clash 里开启了「系统代理守卫（System Proxy Guard）」，建议将其关闭，避免与本软件互相抢占 macOS 系统代理（本软件也内置防乒乓保护，检测到反复抢占会自动退让并提醒）。
+- 如果上游代理**没开或中途被关闭**，内置中继会在毫秒内自动将非校网流量切换为**直连**并提醒你，不会卡死断网；之后重新打开上游代理会自动无缝切回，无需重连 RVPN。
+- 如果你在对方代理软件里开启了「系统代理守卫（System Proxy Guard）」，建议将其关闭，避免与本软件互相抢占 macOS 系统代理（本软件也内置防乒乓保护，检测到反复抢占会自动退让并提醒）。
 
 ---
 
@@ -180,7 +180,7 @@ xattr -cr "/Applications/ZJU Connect for Mac.app"
 <details>
 <summary><strong>3. 开启系统代理后，为什么提示「检测到系统代理被反复抢占」？</strong></summary>
 
-通常是因为 Clash Verge Rev 等其他代理软件开启了「系统代理守卫（System Proxy Guard）」，导致双方反复覆写 macOS 系统代理。请关闭对方软件的系统代理守卫，再在本软件「设置 → 代理共存」中填入对方端口（如 `http://127.0.0.1:7890`），即可和平共存。
+通常是因为其他本地代理软件开启了「系统代理守卫（System Proxy Guard）」，导致双方反复覆写 macOS 系统代理。请关闭对方软件的系统代理守卫，再在本软件「设置 → 代理共存」中填入对方端口（如 `http://127.0.0.1:7890`），即可和平共存。
 </details>
 
 <details>
@@ -219,7 +219,7 @@ swift test -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLine
 
 打包完成后产物位于 `dist/`（已被 `.gitignore` 忽略，发布时请上传至 GitHub Releases）：
 - `dist/ZJU Connect for Mac.app`
-- `dist/ZJU-Connect-for-Mac-v0.2.22-dev-arm64.dmg`
+- `dist/ZJU-Connect-for-Mac-v0.2.23-dev-arm64.dmg`
 
 ### 仓库结构与开源范围说明
 

@@ -28,7 +28,7 @@ public struct ParsedProxyRequest: Equatable, Sendable {
 }
 
 /// A lightweight local HTTP proxy relay (`127.0.0.1:<ephemeral>`) placed between `zju-connect --dial-direct-proxy`
-/// and a user's upstream HTTP proxy (such as Clash `127.0.0.1:7890`).
+/// and a user's upstream HTTP proxy (such as `127.0.0.1:7890`).
 ///
 /// - When the upstream proxy is reachable, requests are forwarded transparently to it.
 /// - When the upstream proxy is down or closed mid-session, requests seamlessly fall back to
@@ -267,7 +267,7 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
 
     private func dispatchClientRequest(client: NWConnection, rawRequest: Data) {
         // Fast path: if health monitor knows upstream is down, serve directly without blocking I/O queue,
-        // and opportunistically trigger a rate-limited background probe so Clash recovery is still detected fast.
+        // and opportunistically trigger a rate-limited background probe so upstream recovery is still detected fast.
         let (stopped, knownDown, shouldBackgroundProbe): (Bool, Bool, Bool) = lock.withLock {
             if isStopped { return (true, false, false) }
             let down = (_state == .directFallback)

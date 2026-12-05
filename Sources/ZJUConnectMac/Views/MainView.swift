@@ -457,7 +457,7 @@ public struct MainView: View {
                     title: "指南",
                     systemName: appState.showGuide ? "book.pages.fill" : "book.pages",
                     isActive: appState.showGuide,
-                    help: "查看新手引导与 Clash / TUN / L2TP 使用说明"
+                    help: "查看新手引导与代理共存 / TUN / L2TP 使用说明"
                 ) {
                     appState.presentGuide()
                 }

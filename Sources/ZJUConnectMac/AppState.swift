@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "0.2.22-dev"
+    public static let appVersion = "0.2.23-dev"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -590,7 +590,7 @@ public final class AppState: ObservableObject {
                     if pendingChallenge == nil && activeAlert == nil {
                         activeAlert = AlertMessage(
                             title: "上游代理未运行，已自动切为直连",
-                            message: "未检测到上游代理 \(addr) 在运行。\n非校网流量已自动切换为直连模式，校内外网络均可正常访问；之后随时启动 Clash 等上游代理时将自动无缝切回，无需重连 RVPN。"
+                            message: "未检测到上游代理 \(addr) 在运行。\n非校网流量已自动切换为直连模式，校内外网络均可正常访问；之后随时启动上游代理时将自动无缝切回，无需重连 RVPN。"
                         )
                     }
                 }
@@ -846,7 +846,7 @@ public final class AppState: ObservableObject {
                     )
                     if stillMine { return }
 
-                    // Anti-ping-pong protection (e.g. if Clash Verge's own System Proxy Guard keeps overwriting)
+                    // Anti-ping-pong protection (e.g. if another proxy app's System Proxy Guard keeps overwriting)
                     let now = Date()
                     self.proxyGuardRecoveryTimestamps = self.proxyGuardRecoveryTimestamps.filter {
                         now.timeIntervalSince($0) < 15.0
@@ -855,11 +855,11 @@ public final class AppState: ObservableObject {
                         self.stopSystemProxyGuard()
                         self.isSystemProxySet = false
                         self.onStatusChanged?()
-                        self.logManager.append("警告：检测到其他代理软件（如 Clash Verge 的「系统代理守卫」）正在反复抢占系统代理，已暂停自动守护并释放代理接管状态。请关闭对方的系统代理守卫后重新开启「接管系统代理」。")
+                        self.logManager.append("警告：检测到其他代理软件（如其「系统代理守卫」功能）正在反复抢占系统代理，已暂停自动守护并释放代理接管状态。请关闭对方的系统代理守卫后重新开启「接管系统代理」。")
                         if self.pendingChallenge == nil {
                             self.activeAlert = AlertMessage(
                                 title: "检测到系统代理被反复抢占",
-                                message: "其他代理软件（例如 Clash Verge 的「系统代理守卫」）正在持续覆盖 macOS 系统代理。\n已自动暂停守护以免互相冲突；建议在 Clash Verge 设置中关闭「系统代理守卫」，再重新开启「接管系统代理」。"
+                                message: "其他代理软件正在持续覆盖 macOS 系统代理。\n已自动暂停守护以免互相冲突；建议在对方软件设置中关闭「系统代理守卫」，再重新开启「接管系统代理」。"
                             )
                         }
                         return

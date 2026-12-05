@@ -314,7 +314,7 @@ struct CoreTests {
         #expect(resp1.contains("HTTP/1.1 200 Connection Established"))
         #expect(resp1.contains("UPSTREAM:PING1"))
 
-        // 5. Kill mock upstream (simulate closing Clash mid-session)
+        // 5. Kill mock upstream (simulate closing upstream proxy mid-session)
         upstreamListener.cancel()
         try await Task.sleep(nanoseconds: 150_000_000)
 

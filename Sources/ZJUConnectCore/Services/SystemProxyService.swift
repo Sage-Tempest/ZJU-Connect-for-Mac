@@ -136,10 +136,10 @@ public enum SystemProxyService {
     /// Common local HTTP proxy ports used by third-party local HTTP proxy tools.
     private static let commonLocalProxyPorts: [UInt16] = [7890, 7897, 7891, 1087, 6152, 20171]
 
-    /// Detects an active non-ZJU-Connect HTTP proxy (e.g. Clash 127.0.0.1:7890) from:
+    /// Detects an active non-ZJU-Connect HTTP proxy (e.g. 127.0.0.1:7890) from:
     /// 1. the saved pre-ZJUConnect snapshot,
     /// 2. the live macOS system proxy table, or
-    /// 3. fast loopback probe on common local proxy ports (covers Clash TUN mode / no system proxy).
+    /// 3. fast loopback probe on common local proxy ports (covers TUN mode / no system proxy).
     public static func detectExternalHTTPProxyURL(excludingHTTPPort: Int, excludingSocksPort: Int) -> String? {
         if let saved = loadSavedSnapshot(), let url = saved.primaryHTTPProxyURL,
            !isExcludedOwnURL(url, excludingHTTPPort: excludingHTTPPort, excludingSocksPort: excludingSocksPort) {
@@ -422,7 +422,7 @@ public enum SystemProxyService {
     }
 
     /// Checks whether a saved snapshot's primary proxy endpoint is still reachable (so we never
-    /// restore a dead proxy like an exited Clash instance).
+    /// restore a dead proxy like an exited local proxy instance).
     public static func isSnapshotProxyAlive(_ snapshot: SystemProxySnapshot) -> Bool {
         for svc in snapshot.services {
             if svc.httpEnabled && !svc.httpServer.isEmpty,

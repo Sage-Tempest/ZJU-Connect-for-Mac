@@ -257,7 +257,7 @@ public struct AboutSheet: View {
 
 private enum GuideTopic: String, CaseIterable, Identifiable {
     case quickStart = "快速上手"
-    case clash = "Clash 共存"
+    case proxyCoexistence = "代理共存"
     case tun = "TUN 与终端"
     case campus = "网页与 L2TP"
 
@@ -266,7 +266,7 @@ private enum GuideTopic: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .quickStart: return "sparkles"
-        case .clash: return "arrow.triangle.branch"
+        case .proxyCoexistence: return "arrow.triangle.branch"
         case .tun: return "network.badge.shield.half.filled"
         case .campus: return "cable.connector"
         }
@@ -393,11 +393,11 @@ public struct GuideSheet: View {
                                 title: "断开自动还原 & 菜单栏驻留",
                                 body: "关闭主窗口会自动最小化到右上角菜单栏（不会断网）；断开服务器或彻底退出应用时，系统代理会自动清理或恢复为你原本的代理设置。"
                             )
-                        case .clash:
+                        case .proxyCoexistence:
                             guideCard(
                                 step: "1",
                                 title: "开启上游 HTTP 代理串联",
-                                body: "打开「设置」→「代理共存」，勾选「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入 Clash 的混合端口，如 http://127.0.0.1:7890），点击「应用」后重连 RVPN。"
+                                body: "打开「设置」→「代理共存」，勾选「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入本地代理工具的混合端口，如 http://127.0.0.1:7890），点击「应用」后重连 RVPN。"
                             )
                             guideCard(
                                 step: "2",
@@ -406,8 +406,8 @@ public struct GuideSheet: View {
                             )
                             guideCard(
                                 step: "3",
-                                title: "Clash 未开或中途退出也不断网",
-                                body: "内置智能中继会实时检测上游端口：若 Clash 未运行或中途被关闭，非校网流量会毫秒级自动回退为直连并弹窗提醒；重新启动 Clash 后自动无缝切回，无需重连 RVPN。如 Clash 开启了「系统代理守卫」，建议在 Clash 设置里关闭它以免互抢代理。"
+                                title: "上游代理未开或中途退出也不断网",
+                                body: "内置智能中继会实时检测上游端口：若上游代理未运行或中途被关闭，非校网流量会毫秒级自动回退为直连并弹窗提醒；重新启动后自动无缝切回，无需重连 RVPN。如对方代理软件开启了「系统代理守卫」，建议先在对方设置里关闭以免互抢代理。"
                             )
                         case .tun:
                             guideCard(

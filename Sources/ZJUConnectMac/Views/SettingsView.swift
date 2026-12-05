@@ -404,7 +404,7 @@ public struct SettingsView: View {
     private var proxyCoexistenceTab: some View {
         VStack(alignment: .leading, spacing: 12) {
             settingsCard(
-                title: "与 Clash 等代理工具智能共存",
+                title: "与其他本地代理工具智能共存",
                 subtitle: "校内网与学术数据库走 RVPN，其余流量自动串联上游代理"
             ) {
                 toggleRow(
@@ -442,7 +442,7 @@ public struct SettingsView: View {
                     .buttonStyle(UniformCompactPillButtonStyle())
                 }
 
-                Text("目前仅支持 HTTP 代理（如 Clash 混合端口）。若上游代理未启动或中途退出，内置智能中继会自动无缝回退直连并提醒；重新启动后自动切回，全程无需重连 RVPN。")
+                Text("目前仅支持 HTTP 代理（如本地代理工具的混合端口）。若上游代理未启动或中途退出，内置智能中继会自动无缝回退直连并提醒；重新启动后自动切回，全程无需重连 RVPN。")
                     .font(AppTypography.caption)
                     .lineSpacing(2.5)
                     .foregroundStyle(.secondary)
