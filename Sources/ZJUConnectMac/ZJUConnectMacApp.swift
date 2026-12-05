@@ -369,12 +369,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return item
     }
 
-    // MARK: - Menu Bar Status Item (Minimalist Cat-Eared Shield + Wi-Fi Lock + Sparkle Template Icon)
+    // MARK: - Menu Bar Status Item (Wider 7-State Cat-Eared Shield Template Icons)
 
     private func setupStatusBarItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = StatusBarIconRenderer.makeIcon(active: false)
+            button.image = StatusBarIconRenderer.makeIcon(for: .idle)
             button.imagePosition = .imageOnly
             button.toolTip = "ZJU Connect for Mac"
         }
@@ -382,10 +382,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         refreshStatusMenu()
     }
 
+    private func currentStatusBarVisualState() -> StatusBarVisualState {
+        if appState.isBusy || (appState.isRvpnConnected && !appState.isRvpnReady) {
+            return .connecting
+        }
+        if appState.isRvpnConnected {
+            if appState.settings.tunMode {
+                return .rvpnTun
+            }
+            if appState.isSystemProxySet {
+                return .rvpnProxy
+            }
+            return .rvpnLocal
+        }
+        if appState.isWebLogged {
+            return .webLogin
+        }
+        if appState.isL2tpConnected {
+            return .l2tp
+        }
+        return .idle
+    }
+
     private func refreshStatusMenu() {
         guard let item = statusItem else { return }
 
-        item.button?.image = StatusBarIconRenderer.makeIcon(active: appState.isAnyConnectionActive)
+        let visualState = currentStatusBarVisualState()
+        item.button?.image = StatusBarIconRenderer.makeIcon(for: visualState)
         item.button?.toolTip = "ZJU Connect for Mac - \(appState.statusSummary)"
 
         let menu = NSMenu()
@@ -515,106 +538,195 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-/// Renders a crisp, Apple-HIG template menu bar icon (18x18pt vector) inspired by the app mascot:
-/// minimalist cat-eared shield + Wi-Fi wave + padlock, plus a 4-point sparkle star when connected.
-private enum StatusBarIconRenderer {
-    static func makeIcon(active: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
-            let cx: CGFloat = active ? 7.6 : 9.0
+/// Distinct menu bar visual states so users can identify the active connection mode at a single glance.
+private enum StatusBarVisualState {
+    case idle
+    case connecting
+    case rvpnLocal
+    case rvpnProxy
+    case rvpnTun
+    case webLogin
+    case l2tp
 
+    var iconWidth: CGFloat {
+        switch self {
+        case .idle: return 22
+        case .rvpnLocal: return 24
+        default: return 26
+        }
+    }
+}
+
+/// Renders crisp Retina-sharp Apple HIG template menu bar icons (22-26 x 18 pt) inspired by the app mascot:
+/// a wider minimalist cat-eared shield with mode-specific inner glyph and side status badge.
+private enum StatusBarIconRenderer {
+    static func makeIcon(for state: StatusBarVisualState) -> NSImage {
+        let width = state.iconWidth
+        let height: CGFloat = 18
+
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+            let isFilled = (state != .idle && state != .connecting)
+            let cx: CGFloat = (state == .idle) ? (width / 2.0) : 8.2
+
+            // Wider, balanced cat-eared shield silhouette (~13.0pt wide x 13.8pt tall)
             let shield = NSBezierPath()
-            shield.move(to: NSPoint(x: cx, y: 1.9))
+            shield.move(to: NSPoint(x: cx, y: 1.8))
             shield.curve(
-                to: NSPoint(x: cx + 5.5, y: 9.4),
-                controlPoint1: NSPoint(x: cx + 3.5, y: 3.3),
-                controlPoint2: NSPoint(x: cx + 5.5, y: 6.0)
+                to: NSPoint(x: cx + 6.5, y: 9.5),
+                controlPoint1: NSPoint(x: cx + 4.3, y: 3.1),
+                controlPoint2: NSPoint(x: cx + 6.5, y: 6.1)
             )
-            shield.line(to: NSPoint(x: cx + 5.0, y: 15.1))
+            shield.line(to: NSPoint(x: cx + 5.9, y: 15.1))
             shield.curve(
-                to: NSPoint(x: cx + 4.2, y: 15.3),
-                controlPoint1: NSPoint(x: cx + 4.9, y: 15.5),
-                controlPoint2: NSPoint(x: cx + 4.5, y: 15.6)
+                to: NSPoint(x: cx + 5.0, y: 15.4),
+                controlPoint1: NSPoint(x: cx + 5.8, y: 15.6),
+                controlPoint2: NSPoint(x: cx + 5.3, y: 15.7)
             )
-            shield.line(to: NSPoint(x: cx + 2.0, y: 13.2))
+            shield.line(to: NSPoint(x: cx + 2.4, y: 13.1))
             shield.curve(
-                to: NSPoint(x: cx - 2.0, y: 13.2),
-                controlPoint1: NSPoint(x: cx + 0.8, y: 13.65),
-                controlPoint2: NSPoint(x: cx - 0.8, y: 13.65)
+                to: NSPoint(x: cx - 2.4, y: 13.1),
+                controlPoint1: NSPoint(x: cx + 1.0, y: 13.65),
+                controlPoint2: NSPoint(x: cx - 1.0, y: 13.65)
             )
-            shield.line(to: NSPoint(x: cx - 4.2, y: 15.3))
+            shield.line(to: NSPoint(x: cx - 5.0, y: 15.4))
             shield.curve(
-                to: NSPoint(x: cx - 5.0, y: 15.1),
-                controlPoint1: NSPoint(x: cx - 4.5, y: 15.6),
-                controlPoint2: NSPoint(x: cx - 4.9, y: 15.5)
+                to: NSPoint(x: cx - 5.9, y: 15.1),
+                controlPoint1: NSPoint(x: cx - 5.3, y: 15.7),
+                controlPoint2: NSPoint(x: cx - 5.8, y: 15.6)
             )
-            shield.line(to: NSPoint(x: cx - 5.5, y: 9.4))
+            shield.line(to: NSPoint(x: cx - 6.5, y: 9.5))
             shield.curve(
-                to: NSPoint(x: cx, y: 1.9),
-                controlPoint1: NSPoint(x: cx - 5.5, y: 6.0),
-                controlPoint2: NSPoint(x: cx - 3.5, y: 3.3)
+                to: NSPoint(x: cx, y: 1.8),
+                controlPoint1: NSPoint(x: cx - 6.5, y: 6.1),
+                controlPoint2: NSPoint(x: cx - 4.3, y: 3.1)
             )
             shield.close()
             shield.lineJoinStyle = .round
             shield.lineCapStyle = .round
 
-            if active {
-                NSColor.black.setFill()
-                shield.fill()
-
-                NSGraphicsContext.current?.compositingOperation = .destinationOut
-                let arc = NSBezierPath()
-                arc.appendArc(withCenter: NSPoint(x: cx, y: 7.7), radius: 2.95, startAngle: 42, endAngle: 138, clockwise: false)
-                arc.lineWidth = 1.4
-                arc.lineCapStyle = .round
-                NSColor.black.setStroke()
-                arc.stroke()
-
-                let lockBody = NSBezierPath(roundedRect: NSRect(x: cx - 1.75, y: 4.8, width: 3.5, height: 2.55), xRadius: 0.7, yRadius: 0.7)
-                NSColor.black.setFill()
-                lockBody.fill()
-
-                let shackle = NSBezierPath()
-                shackle.appendArc(withCenter: NSPoint(x: cx, y: 7.3), radius: 1.05, startAngle: 0, endAngle: 180, clockwise: false)
-                shackle.lineWidth = 1.1
-                shackle.lineCapStyle = .round
-                shackle.stroke()
-
-                // 4-point sparkle star in top-right (distinct breathing gap from right cat ear)
-                NSGraphicsContext.current?.compositingOperation = .sourceOver
+            func drawSparkle(center: NSPoint, rOut: CGFloat, rIn: CGFloat) {
                 let star = NSBezierPath()
-                let starX: CGFloat = 15.55
-                let starY: CGFloat = 14.7
-                let rOut: CGFloat = 2.15
-                let rIn: CGFloat = 0.58
-                star.move(to: NSPoint(x: starX, y: starY + rOut))
-                star.curve(to: NSPoint(x: starX + rOut, y: starY), controlPoint1: NSPoint(x: starX + rIn, y: starY + rIn), controlPoint2: NSPoint(x: starX + rIn, y: starY + rIn))
-                star.curve(to: NSPoint(x: starX, y: starY - rOut), controlPoint1: NSPoint(x: starX + rIn, y: starY - rIn), controlPoint2: NSPoint(x: starX + rIn, y: starY - rIn))
-                star.curve(to: NSPoint(x: starX - rOut, y: starY), controlPoint1: NSPoint(x: starX - rIn, y: starY - rIn), controlPoint2: NSPoint(x: starX - rIn, y: starY - rIn))
-                star.curve(to: NSPoint(x: starX, y: starY + rOut), controlPoint1: NSPoint(x: starX - rIn, y: starY + rIn), controlPoint2: NSPoint(x: starX - rIn, y: starY + rIn))
+                star.move(to: NSPoint(x: center.x, y: center.y + rOut))
+                star.curve(to: NSPoint(x: center.x + rOut, y: center.y), controlPoint1: NSPoint(x: center.x + rIn, y: center.y + rIn), controlPoint2: NSPoint(x: center.x + rIn, y: center.y + rIn))
+                star.curve(to: NSPoint(x: center.x, y: center.y - rOut), controlPoint1: NSPoint(x: center.x + rIn, y: center.y - rIn), controlPoint2: NSPoint(x: center.x + rIn, y: center.y - rIn))
+                star.curve(to: NSPoint(x: center.x - rOut, y: center.y), controlPoint1: NSPoint(x: center.x - rIn, y: center.y - rIn), controlPoint2: NSPoint(x: center.x - rIn, y: center.y - rIn))
+                star.curve(to: NSPoint(x: center.x, y: center.y + rOut), controlPoint1: NSPoint(x: center.x - rIn, y: center.y + rIn), controlPoint2: NSPoint(x: center.x - rIn, y: center.y + rIn))
                 star.close()
                 NSColor.black.setFill()
                 star.fill()
-            } else {
+            }
+
+            func drawBadge(_ letter: String, rect: NSRect) {
+                let pill = NSBezierPath(roundedRect: rect, xRadius: 2.3, yRadius: 2.3)
+                NSColor.black.setFill()
+                pill.fill()
+
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current?.compositingOperation = .destinationOut
+                let font = NSFont.systemFont(ofSize: 7.4, weight: .heavy)
+                let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black]
+                let attributed = NSAttributedString(string: letter, attributes: attrs)
+                let size = attributed.size()
+                let origin = NSPoint(x: rect.midX - size.width / 2.0, y: rect.midY - size.height / 2.0 + 0.15)
+                attributed.draw(at: origin)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+
+            if isFilled {
+                NSColor.black.setFill()
+                shield.fill()
+
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current?.compositingOperation = .destinationOut
                 NSColor.black.setStroke()
-                shield.lineWidth = 1.35
+                NSColor.black.setFill()
+
+                switch state {
+                case .webLogin:
+                    // Campus Web Login: crisp multi-band Wi-Fi waves inside shield
+                    let outerWave = NSBezierPath()
+                    outerWave.appendArc(withCenter: NSPoint(x: cx, y: 5.5), radius: 4.5, startAngle: 44, endAngle: 136, clockwise: false)
+                    outerWave.lineWidth = 1.35
+                    outerWave.lineCapStyle = .round
+                    outerWave.stroke()
+
+                    let innerWave = NSBezierPath()
+                    innerWave.appendArc(withCenter: NSPoint(x: cx, y: 5.5), radius: 2.5, startAngle: 44, endAngle: 136, clockwise: false)
+                    innerWave.lineWidth = 1.35
+                    innerWave.lineCapStyle = .round
+                    innerWave.stroke()
+
+                    NSBezierPath(ovalIn: NSRect(x: cx - 1.0, y: 4.5, width: 2.0, height: 2.0)).fill()
+
+                case .l2tp:
+                    // Wired L2TP: crisp Ethernet RJ45 connector silhouette inside shield
+                    NSBezierPath(roundedRect: NSRect(x: cx - 2.6, y: 6.2, width: 5.2, height: 3.6), xRadius: 0.85, yRadius: 0.85).fill()
+                    NSBezierPath(roundedRect: NSRect(x: cx - 1.5, y: 9.4, width: 3.0, height: 1.3), xRadius: 0.4, yRadius: 0.4).fill()
+                    NSBezierPath(roundedRect: NSRect(x: cx - 0.8, y: 3.6, width: 1.6, height: 2.8), xRadius: 0.6, yRadius: 0.6).fill()
+
+                default:
+                    // RVPN / System Proxy / TUN: Wi-Fi arc + encrypted padlock
+                    let arc = NSBezierPath()
+                    arc.appendArc(withCenter: NSPoint(x: cx, y: 7.7), radius: 3.25, startAngle: 40, endAngle: 140, clockwise: false)
+                    arc.lineWidth = 1.4
+                    arc.lineCapStyle = .round
+                    arc.stroke()
+
+                    NSBezierPath(roundedRect: NSRect(x: cx - 2.0, y: 4.7, width: 4.0, height: 2.7), xRadius: 0.75, yRadius: 0.75).fill()
+
+                    let shackle = NSBezierPath()
+                    shackle.appendArc(withCenter: NSPoint(x: cx, y: 7.35), radius: 1.15, startAngle: 0, endAngle: 180, clockwise: false)
+                    shackle.lineWidth = 1.15
+                    shackle.lineCapStyle = .round
+                    shackle.stroke()
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                // Idle / Connecting: hollow outline cat-eared shield + Wi-Fi lock
+                NSColor.black.setStroke()
+                shield.lineWidth = 1.4
                 shield.stroke()
 
                 let arc = NSBezierPath()
-                arc.appendArc(withCenter: NSPoint(x: cx, y: 7.7), radius: 2.8, startAngle: 42, endAngle: 138, clockwise: false)
+                arc.appendArc(withCenter: NSPoint(x: cx, y: 7.7), radius: 3.0, startAngle: 40, endAngle: 140, clockwise: false)
                 arc.lineWidth = 1.3
                 arc.lineCapStyle = .round
                 arc.stroke()
 
-                let lockBody = NSBezierPath(roundedRect: NSRect(x: cx - 1.6, y: 4.8, width: 3.2, height: 2.25), xRadius: 0.6, yRadius: 0.6)
                 NSColor.black.setFill()
-                lockBody.fill()
+                NSBezierPath(roundedRect: NSRect(x: cx - 1.75, y: 4.8, width: 3.5, height: 2.35), xRadius: 0.65, yRadius: 0.65).fill()
 
                 let shackle = NSBezierPath()
-                shackle.appendArc(withCenter: NSPoint(x: cx, y: 7.0), radius: 1.0, startAngle: 0, endAngle: 180, clockwise: false)
+                shackle.appendArc(withCenter: NSPoint(x: cx, y: 7.1), radius: 1.05, startAngle: 0, endAngle: 180, clockwise: false)
                 shackle.lineWidth = 1.1
                 shackle.lineCapStyle = .round
                 shackle.stroke()
             }
+
+            // Right-side mode indicator
+            switch state {
+            case .idle:
+                break
+            case .connecting:
+                NSColor.black.setFill()
+                for idx in 0..<3 {
+                    let y = 5.0 + CGFloat(idx) * 3.2
+                    NSBezierPath(ovalIn: NSRect(x: 18.8, y: y, width: 2.1, height: 2.1)).fill()
+                }
+            case .rvpnLocal:
+                drawSparkle(center: NSPoint(x: 19.6, y: 12.6), rOut: 3.0, rIn: 0.8)
+            case .rvpnProxy:
+                drawBadge("P", rect: NSRect(x: 16.4, y: 3.4, width: 8.6, height: 8.8))
+                drawSparkle(center: NSPoint(x: 20.7, y: 15.0), rOut: 1.9, rIn: 0.5)
+            case .rvpnTun:
+                drawBadge("T", rect: NSRect(x: 16.4, y: 3.4, width: 8.6, height: 8.8))
+                drawSparkle(center: NSPoint(x: 20.7, y: 15.0), rOut: 1.9, rIn: 0.5)
+            case .webLogin:
+                drawBadge("W", rect: NSRect(x: 16.0, y: 4.5, width: 9.2, height: 9.0))
+            case .l2tp:
+                drawBadge("L", rect: NSRect(x: 16.4, y: 4.5, width: 8.6, height: 9.0))
+            }
+
             return true
         }
         image.isTemplate = true
