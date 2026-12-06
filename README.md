@@ -11,7 +11,7 @@
   <p>
     <img alt="Platform" src="https://img.shields.io/badge/macOS-13.0%2B%20(Apple%20Silicon)-0D6EDB?style=flat-square&logo=apple&logoColor=white" />
     <img alt="Swift" src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" />
-    <img alt="Version" src="https://img.shields.io/badge/Version-v0.2.26--dev-1482E0?style=flat-square" />
+    <img alt="Version" src="https://img.shields.io/badge/Version-v0.3.0--dev-1482E0?style=flat-square" />
     <img alt="License" src="https://img.shields.io/badge/License-LGPL--3.0-17A675?style=flat-square" />
   </p>
 </div>
@@ -229,7 +229,7 @@ swift test -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLine
 
 打包完成后产物位于 `dist/`（已被 `.gitignore` 忽略，发布时请上传至 GitHub Releases）：
 - `dist/ZJU Connect for Mac.app`
-- `dist/ZJU-Connect-for-Mac-v0.2.26-dev-arm64.dmg`
+- `dist/ZJU-Connect-for-Mac-v0.3.0-dev-arm64.dmg`
 
 ### 仓库结构与开源范围说明
 
