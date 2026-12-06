@@ -85,6 +85,8 @@ public enum L2TPService {
         let vpnUUID = UUID().uuidString.uppercased()
         let escapedName = xmlEscape(vpnName)
         let escapedUser = xmlEscape(username)
+        let idSuffix = vpnName.lowercased().map { ($0.isASCII && ($0.isLetter || $0.isNumber)) ? String($0) : "-" }.joined()
+        let stableSuffix = idSuffix.isEmpty ? "zjuvpn" : idSuffix
 
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -122,7 +124,7 @@ public enum L2TPService {
                     <key>PayloadDisplayName</key>
                     <string>\(escapedName)</string>
                     <key>PayloadIdentifier</key>
-                    <string>com.zjuconnect.mac.vpn.\(vpnUUID)</string>
+                    <string>com.zjuconnect.mac.vpn.\(stableSuffix)</string>
                     <key>PayloadType</key>
                     <string>com.apple.vpn.managed</string>
                     <key>PayloadUUID</key>
@@ -140,7 +142,7 @@ public enum L2TPService {
             <key>PayloadDisplayName</key>
             <string>ZJU L2TP VPN (\(escapedName))</string>
             <key>PayloadIdentifier</key>
-            <string>com.zjuconnect.mac.profile.\(payloadUUID)</string>
+            <string>com.zjuconnect.mac.profile.\(stableSuffix)</string>
             <key>PayloadRemovalDisallowed</key>
             <false/>
             <key>PayloadType</key>
@@ -177,7 +179,7 @@ public enum L2TPService {
         if !existing.contains(vpnName) {
             return (
                 false,
-                "未在系统中找到名称为「\(vpnName)」的 L2TP VPN 配置。\n请先使用顶部菜单「高级 -> 创建 L2TP VPN」导入描述文件，或在「系统设置 -> VPN」中创建对应名称的 L2TP VPN。"
+                "未在系统中找到名称为「\(vpnName)」的 L2TP VPN 配置。\n请先点击主界面的「创建 VPN」（或顶部菜单「高级 → 创建 L2TP VPN」）导入描述文件，或在「系统设置 → VPN」中创建对应名称的 L2TP VPN。"
             )
         }
 
@@ -209,7 +211,7 @@ public enum L2TPService {
             if state == .disconnected && (sawConnecting || attempt >= 6) {
                 let hint = hasPPPNoIPSecOptions()
                     ? "L2TP 连接未能建立，请检查网络账号密码是否正确，以及当前是否处于浙大校园有线网环境。"
-                    : "L2TP 连接未能建立，且未检测到 /etc/ppp/options 中的 l2tpnoipsec 配置。\n请使用顶部菜单「高级 -> 创建 L2TP VPN」自动写入配置后重试。"
+                    : "L2TP 连接未能建立，且未检测到 /etc/ppp/options 中的 l2tpnoipsec 配置。\n请点击主界面的「创建 VPN」（或顶部菜单「高级 → 创建 L2TP VPN」）自动写入配置后重试。"
                 return (false, hint)
             }
         }
@@ -286,6 +288,44 @@ public enum L2TPService {
         return await ShellRunner.runPrivilegedShellScript(
             script,
             prompt: "ZJU Connect for Mac 需要管理员权限以删除浙大校园网静态路由。"
+        )
+    }
+
+    /// Reads `net.link.generic.system.hwcksum_rx` without elevated privileges.
+    public static func isRxHardwareChecksumEnabled() async -> Bool {
+        let out = await ShellRunner.run(
+            executablePath: "/usr/sbin/sysctl",
+            arguments: ["-n", "net.link.generic.system.hwcksum_rx"],
+            timeoutSeconds: 2
+        )
+        return out.exitCode == 0 && out.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+    }
+
+    /// Detects the macOS USB-C Ethernet + L2TP RX hardware checksum offload bug without modifying any system setting:
+    /// returns `true` ONLY when `hwcksum_rx == 1`, ICMP over `ppp0` succeeds, and direct TCP handshakes fail.
+    public static func detectRxChecksumBugAfterConnect() async -> Bool {
+        guard await isRxHardwareChecksumEnabled() else { return false }
+        let icmpOK = await ShellRunner.sendIcmpEcho(targetIP: "223.5.5.5", timeoutMs: 1200)
+        guard icmpOK else { return false }
+
+        let tcpOK: Bool = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                if UpstreamProxyRelay.probeTCPSync(host: "223.5.5.5", port: 80, timeoutMs: 1800) {
+                    continuation.resume(returning: true)
+                    return
+                }
+                let fallback = UpstreamProxyRelay.probeTCPSync(host: "223.5.5.5", port: 443, timeoutMs: 1800)
+                continuation.resume(returning: fallback)
+            }
+        }
+        return !tcpOK
+    }
+
+    /// Temporarily disables RX hardware checksum offloading (`hwcksum_rx=0`; automatically resets on reboot).
+    public static func disableRxHardwareChecksum() async -> CommandOutput {
+        await ShellRunner.runPrivilegedShellScript(
+            "/usr/sbin/sysctl -w net.link.generic.system.hwcksum_rx=0",
+            prompt: "ZJU Connect for Mac 需要管理员权限以临时关闭 RX 硬件校验和卸载，修复当前有线网卡在 L2TP 下网页无法打开的问题（重启后自动恢复）。"
         )
     }
 

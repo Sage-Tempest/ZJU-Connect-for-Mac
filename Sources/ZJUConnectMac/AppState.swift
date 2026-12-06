@@ -75,6 +75,8 @@ public final class AppState: ObservableObject {
     @Published public var showCreateL2tpConfirm = false
     @Published public var showDeleteRouteConfirm = false
     @Published public var showClearProxyConfirm = false
+    @Published public var showSetStaticRoutesConfirm = false
+    @Published public var showL2tpRxChecksumFixConfirm = false
     @Published public var pendingStaticRouteGateway: String?
     @Published public var pendingStaticRouteService: String?
 
@@ -972,6 +974,7 @@ public final class AppState: ObservableObject {
             isWebLogged = true
             logManager.append("登录成功！")
             postNotification(title: "网页认证登录", body: "登录成功！")
+            refreshNetworkDetectionInBackground()
         } else {
             logManager.append("登录失败：\(result.friendlyMessage)")
             if !result.rawOutput.isEmpty && result.rawOutput != result.friendlyMessage {
@@ -1006,6 +1009,7 @@ public final class AppState: ObservableObject {
         if result.success {
             isWebLogged = false
             logManager.append(result.friendlyMessage)
+            refreshNetworkDetectionInBackground()
         } else {
             logManager.append(result.friendlyMessage)
             showError(result.friendlyMessage)
@@ -1016,14 +1020,27 @@ public final class AppState: ObservableObject {
         onStatusChanged?()
     }
 
+    private func refreshNetworkDetectionInBackground() {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            let detectResult = await NetworkDetectorService.detect()
+            await MainActor.run {
+                guard let self else { return }
+                self.lastDetectResult = detectResult
+                self.logManager.append(detectResult.formattedLogLine, showTimestamp: false)
+                self.onStatusChanged?()
+            }
+        }
+    }
+
     // MARK: - L2TP Mode
 
     private func checkL2tpConfiguration() async {
         let services = await L2TPService.listConfiguredVPNServices()
         if services.isEmpty {
-            logManager.append("警告：在系统中未发现 VPN 配置！请使用顶部菜单「高级 -> 创建 L2TP VPN」创建并导入 VPN。")
+            logManager.append("警告：在系统中未发现 VPN 配置！请点击主界面「创建 VPN」（或顶部菜单「高级 → 创建 L2TP VPN」）创建并导入配置。")
         } else if !services.contains(settings.l2tpName) {
-            logManager.append("警告：在系统中未发现名称为「\(settings.l2tpName)」的 VPN（当前已有：\(services.joined(separator: "、"))），请在设置中修改 VPN 名称或通过「高级 -> 创建 L2TP VPN」创建。")
+            logManager.append("警告：在系统中未发现名称为「\(settings.l2tpName)」的 VPN（当前已有：\(services.joined(separator: "、"))），请在设置中修改 VPN 名称或点击主界面「创建 VPN」创建。")
         } else {
             let state = await L2TPService.connectionState(vpnName: settings.l2tpName)
             if state == .connected {
@@ -1033,7 +1050,7 @@ public final class AppState: ObservableObject {
         }
 
         if !L2TPService.hasPPPNoIPSecOptions() {
-            logManager.append("提示：尚未在 /etc/ppp/options 检测到 l2tpnoipsec 配置，浙大有线网 L2TP 拨号前请使用「高级 -> 创建 L2TP VPN」自动配置。")
+            logManager.append("提示：尚未在 /etc/ppp/options 检测到 l2tpnoipsec 配置，浙大有线网 L2TP 拨号前请点击主界面「创建 VPN」自动配置。")
         }
         onStatusChanged?()
     }
@@ -1055,6 +1072,7 @@ public final class AppState: ObservableObject {
 
         isBusy = true
         onStatusChanged?()
+        let wasProxyEnabledBefore = SystemProxyService.isSystemProxyEnabled()
         logManager.append("正在连接 L2TP VPN: \(l2tpName)")
 
         let (ok, message) = await L2TPService.connect(
@@ -1067,8 +1085,19 @@ public final class AppState: ObservableObject {
         if ok {
             isL2tpConnected = true
             logManager.append("连接成功！")
+            if !wasProxyEnabledBefore && SystemProxyService.isSystemProxyEnabled() {
+                let stale = SystemProxyService.activeExternalSystemProxySummary(excludingHTTPPort: -1, excludingSocksPort: -1) ?? "旧代理"
+                await SystemProxyService.clearProxy(forService: l2tpName)
+                logManager.append("检测到 L2TP 服务「\(l2tpName)」残留了旧的系统代理配置（\(stale)），已自动清理以免影响上网。")
+            } else if SystemProxyService.isSystemProxyEnabled() {
+                let summary = SystemProxyService.activeExternalSystemProxySummary(excludingHTTPPort: -1, excludingSocksPort: -1)
+                let suffix = summary.map { "（\($0)）" } ?? ""
+                logManager.append("提示：检测到当前 macOS 系统代理已开启\(suffix)，若网页打不开请检查本地代理工具或通过顶部菜单「帮助 → 清除系统代理」关闭。")
+            }
             postNotification(title: "有线网 L2TP", body: "连接成功！")
             startL2tpMonitorIfNeeded()
+            refreshNetworkDetectionInBackground()
+            checkL2tpRxChecksumIssueInBackground()
         } else {
             logManager.append("连接失败！\n\(message)")
             showError(message)
@@ -1090,6 +1119,7 @@ public final class AppState: ObservableObject {
         if ok {
             isL2tpConnected = false
             logManager.append("断开成功！")
+            refreshNetworkDetectionInBackground()
         } else {
             isL2tpConnected = false
             logManager.append("断开时返回提示：\(message)")
@@ -1164,8 +1194,21 @@ public final class AppState: ObservableObject {
             onStatusChanged?()
             logManager.append("已生成 L2TP 描述文件：\(profileURL.lastPathComponent)")
             activeAlert = AlertMessage(
-                title: "已准备创建 L2TP VPN",
-                message: "1. 已自动写入 /etc/ppp/options（开启 l2tpnoipsec 无 IPsec 支持）。\n2. 已生成并打开描述文件「\(profileURL.lastPathComponent)」。\n\n请在「系统设置 -> 通用 -> 设备管理（或描述文件）」中点击安装该配置，完成后即可直接点击「连接 L2TP」。"
+                title: "最后一步：在系统设置中安装描述文件",
+                message: """
+                已完成以下准备：
+                • 写入 /etc/ppp/options（开启无 IPsec L2TP 支持）
+                • 生成描述文件「\(profileURL.lastPathComponent)」并发送到系统设置
+
+                请按下面 3 步完成安装（仅首次需要）：
+                1. 点下方「打开设备管理设置」（或手动打开：系统设置 → 通用 → 设备管理）
+                2. 在「已下载」中双击「ZJU L2TP VPN (\(name))」
+                3. 点「安装...」并输入 Mac 开机密码完成导入
+
+                安装完成后回到本软件，点击「连接 L2TP」即可拨号。
+                """,
+                linkURL: URL(string: "x-apple.systempreferences:com.apple.Profiles-Settings.extension"),
+                linkTitle: "打开设备管理设置"
             )
         } catch {
             isBusy = false
@@ -1192,9 +1235,11 @@ public final class AppState: ObservableObject {
 
         pendingStaticRouteGateway = detect.zjuLanGateway
         pendingStaticRouteService = detect.zjuLanServiceName
+        showSetStaticRoutesConfirm = true
     }
 
     public func confirmSetStaticRoutes() async {
+        showSetStaticRoutesConfirm = false
         guard !isBusy, let gateway = pendingStaticRouteGateway else { return }
         let service = pendingStaticRouteService
         pendingStaticRouteGateway = nil
@@ -1202,6 +1247,7 @@ public final class AppState: ObservableObject {
 
         isBusy = true
         onStatusChanged?()
+        logManager.append("正在设置网关为 \(gateway) 的 11 条静态路由...")
         let res = await L2TPService.setStaticRoutes(gateway: gateway, ethernetServiceName: service)
         isBusy = false
         onStatusChanged?()
@@ -1235,6 +1281,44 @@ public final class AppState: ObservableObject {
         } else {
             logManager.append("删除静态路由失败：\(res.combined)")
             showError("删除静态路由失败！\n这可能是您拒绝了权限请求导致的。")
+        }
+    }
+
+    private func checkL2tpRxChecksumIssueInBackground() {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            let stillConnected = await MainActor.run { self?.isL2tpConnected ?? false }
+            guard stillConnected else { return }
+            let hasBug = await L2TPService.detectRxChecksumBugAfterConnect()
+            guard hasBug else { return }
+            await MainActor.run {
+                guard let self, self.isL2tpConnected else { return }
+                self.logManager.append("检测到当前有线网卡的 RX 硬件校验和卸载导致 L2TP 下 TCP 丢包（ICMP 正常但网页打不开），可临时关闭以修复。")
+                self.showL2tpRxChecksumFixConfirm = true
+            }
+        }
+    }
+
+    public func executeDisableRxChecksumFix() async {
+        showL2tpRxChecksumFixConfirm = false
+        guard !isBusy else { return }
+        isBusy = true
+        onStatusChanged?()
+        let res = await L2TPService.disableRxHardwareChecksum()
+        isBusy = false
+        onStatusChanged?()
+
+        if res.exitCode == 0 {
+            logManager.append("已临时关闭 RX 硬件校验和卸载（hwcksum_rx=0），L2TP 网页连接已恢复（重启后自动还原）。")
+            activeAlert = AlertMessage(
+                title: "已修复 L2TP 网卡兼容问题",
+                message: "已临时关闭 RX 硬件校验和卸载（重启 Mac 后自动恢复默认）。\n现在可以直接打开网页测试。"
+            )
+            refreshNetworkDetectionInBackground()
+        } else {
+            let msg = res.stderr.isEmpty ? "用户取消了管理员授权" : res.stderr
+            logManager.append("关闭 RX 硬件校验和卸载失败：\(msg)")
         }
     }
 

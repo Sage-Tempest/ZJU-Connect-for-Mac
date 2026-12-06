@@ -49,6 +49,14 @@ public enum WebLoginService {
             return WebLoginResult(success: true, rawOutput: text, friendlyMessage: "登录成功！")
         }
 
+        if text.localizedCaseInsensitiveContains("Nas type not found") {
+            return WebLoginResult(
+                success: false,
+                rawOutput: text,
+                friendlyMessage: "当前网卡不支持网页认证（如校园有线网）。若同时插着网线和 Wi-Fi，请在主界面的「网络接口」中切换为 Wi-Fi 后重试。"
+            )
+        }
+
         if text.localizedCaseInsensitiveContains("dhcp") {
             return WebLoginResult(
                 success: false,

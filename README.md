@@ -217,7 +217,7 @@ cd ZJU-Connect-for-Mac
 # 2. 下载并校验上游核心二进制（zju-connect v1.3.1 & weblogin v1.0.3，仅存本地不入库）
 ./Scripts/fetch_binaries.sh
 
-# 3. 运行全部 29 项单元与集成测试
+# 3. 运行全部 31 项单元与集成测试
 # 若已安装完整 Xcode：
 swift test
 # 若仅安装 Command Line Tools（未装 Xcode.app）：

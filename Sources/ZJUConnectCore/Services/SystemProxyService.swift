@@ -325,6 +325,25 @@ public enum SystemProxyService {
         return SystemProxySnapshot(services: states)
     }
 
+    public static func clearProxy(forService service: String) async {
+        _ = await ShellRunner.run(
+            executablePath: "/usr/sbin/networksetup",
+            arguments: ["-setwebproxystate", service, "off"]
+        )
+        _ = await ShellRunner.run(
+            executablePath: "/usr/sbin/networksetup",
+            arguments: ["-setsecurewebproxystate", service, "off"]
+        )
+        _ = await ShellRunner.run(
+            executablePath: "/usr/sbin/networksetup",
+            arguments: ["-setsocksfirewallproxystate", service, "off"]
+        )
+        _ = await ShellRunner.run(
+            executablePath: "/usr/sbin/networksetup",
+            arguments: ["-setautoproxystate", service, "off"]
+        )
+    }
+
     public static func loadSavedSnapshot() -> SystemProxySnapshot? {
         guard let data = try? Data(contentsOf: backupFileURL) else { return nil }
         return try? JSONDecoder().decode(SystemProxySnapshot.self, from: data)

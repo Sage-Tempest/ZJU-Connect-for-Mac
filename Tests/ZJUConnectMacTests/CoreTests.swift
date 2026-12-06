@@ -1,4 +1,5 @@
 import Foundation
+import CoreWLAN
 import Network
 import Testing
 @testable import ZJUConnectCore
@@ -125,6 +126,7 @@ struct CoreTests {
         #expect(content.contains("lns.zju.edu.cn"))
         #expect(content.contains("<string>ZJUVPN_Test</string>"))
         #expect(content.contains("<string>L2TP</string>"))
+        #expect(!content.contains("<string>223.5.5.5</string>"))
     }
 
     @Test("IPv4 validation and WebLogin URL resolution")
@@ -1007,7 +1009,101 @@ struct CoreTests {
         )
         #expect(unknownTraceback.friendlyMessage == "网页认证登录失败，详情请查看运行日志。")
 
+        let nasRes = WebLoginService.interpretLoginOutput(
+            text: #"login:jQuery123({"error":"login_error","error_msg":"Nas type not found."})"#,
+            exitCode: 0
+        )
+        #expect(nasRes.success == false)
+        #expect(nasRes.friendlyMessage.contains("切换为 Wi-Fi"))
+
         let okRes = WebLoginService.interpretLoginOutput(text: "[Already Online]", exitCode: 0)
         #expect(okRes.success == true)
+    }
+
+    @Test("NetworkDetectorService rejects Fake-IP TUN DNS hijack and accepts real ZJU 10.10.x.x answers")
+    func zjuDnsAnswerFakeIPRejection() {
+        let fakeIPOutput = """
+        Server:\t\t10.10.0.21
+        Address:\t10.10.0.21#53
+
+        Non-authoritative answer:
+        Name:\tdns1.zju.edu.cn
+        Address: 198.18.0.42
+        """
+        #expect(NetworkDetectorService.nslookupHasZjuInternalAnswer(fakeIPOutput) == false)
+
+        let realZjuOutput = """
+        Server:\t\t10.10.0.21
+        Address:\t10.10.0.21#53
+
+        Name:\tdns1.zju.edu.cn
+        Address: 10.10.0.21
+        """
+        #expect(NetworkDetectorService.nslookupHasZjuInternalAnswer(realZjuOutput) == true)
+
+        let nxDomainOutput = """
+        Server:\t\t10.10.0.21
+        Address:\t10.10.0.21#53
+
+        ** server can't find dns1.zju.edu.cn: NXDOMAIN
+        """
+        #expect(NetworkDetectorService.nslookupHasZjuInternalAnswer(nxDomainOutput) == false)
+    }
+
+    @Test("NetworkDetectorService classifies redacted macOS 14+ ZJUWLAN and ZJUWLAN-Secure via DHCP + security")
+    func redactedWiFiClassification() {
+        let campusSummary = """
+        <dictionary> {
+          IPv4 : <array> {
+            0 : <dictionary> {
+              0 : 10.97.44.33
+            }
+            DHCP : <dictionary> {
+              yiaddr 10.97.44.33
+              domain_name_server (ip_mult): {10.10.0.21, 10.10.2.21}
+            }
+            Router : 10.97.32.1
+          }
+          SSID : <redacted>
+        }
+        """
+        #expect(
+            NetworkDetectorService.classifyZjuWiFiFromSummary(
+                campusSummary,
+                security: .none,
+                isZjuNetDetected: true
+            ) == .zjuWlan
+        )
+        #expect(
+            NetworkDetectorService.classifyZjuWiFiFromSummary(
+                campusSummary,
+                security: .wpa2Enterprise,
+                isZjuNetDetected: true
+            ) == .zjuWlanSecure
+        )
+        // Private dorm router with WPA2 Personal must NOT be misclassified as ZJUWLAN even if bridged on 10.x
+        #expect(
+            NetworkDetectorService.classifyZjuWiFiFromSummary(
+                campusSummary,
+                security: .wpa2Personal,
+                isZjuNetDetected: true
+            ) == .none
+        )
+
+        let dormRouterSummary = """
+        <dictionary> {
+          0 : 192.168.31.105
+          Router : 192.168.31.1
+          domain_name_server (ip_mult): {192.168.31.1}
+          SSID : <redacted>
+        }
+        """
+        #expect(
+            NetworkDetectorService.classifyZjuWiFiFromSummary(
+                dormRouterSummary,
+                security: .none,
+                isZjuNetDetected: true
+            ) == .none
+        )
     }
 }

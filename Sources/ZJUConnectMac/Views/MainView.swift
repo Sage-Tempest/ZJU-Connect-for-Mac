@@ -187,12 +187,10 @@ public struct MainView: View {
         } message: {
             Text("是否配置无 IPsec L2TP (/etc/ppp/options) 并生成名称为「\(appState.settings.l2tpName)」的 L2TP VPN 描述文件？\n过程中会请求管理员权限。")
         }
-        .alert("设置静态路由", isPresented: Binding(
-            get: { appState.pendingStaticRouteGateway != nil },
-            set: { if !$0 { appState.pendingStaticRouteGateway = nil } }
-        )) {
+        .alert("设置静态路由", isPresented: $appState.showSetStaticRoutesConfirm) {
             Button("取消", role: .cancel) {
                 appState.pendingStaticRouteGateway = nil
+                appState.pendingStaticRouteService = nil
             }
             Button("设置") {
                 Task { await appState.confirmSetStaticRoutes() }
@@ -215,6 +213,14 @@ public struct MainView: View {
             }
         } message: {
             Text("是否强制关闭当前 macOS 所有活跃网络服务的系统代理设置？")
+        }
+        .alert("检测到 L2TP 网卡兼容问题", isPresented: $appState.showL2tpRxChecksumFixConfirm) {
+            Button("暂不修改", role: .cancel) {}
+            Button("立即修复") {
+                Task { await appState.executeDisableRxChecksumFix() }
+            }
+        } message: {
+            Text("当前有线网卡的 RX 硬件校验和卸载导致 L2TP 下的网页 TCP 连接被系统误丢（常见于部分 USB-C 扩展坞）。\n是否临时关闭该选项以恢复上网？（需管理员权限，重启 Mac 后自动恢复默认）")
         }
     }
 
@@ -711,18 +717,32 @@ public struct MainView: View {
                 Button {
                     appState.showCreateL2tpConfirm = true
                 } label: {
-                    Label("创建 L2TP VPN", systemImage: "plus.circle")
+                    Label("创建 VPN", systemImage: "plus.circle")
+                        .frame(maxWidth: .infinity)
                 }
                 .liquidGlassButton(size: .small)
                 .disabled(appState.isL2tpConnected || appState.isBusy)
+                .help("写入 l2tpnoipsec 并生成 L2TP VPN 描述文件")
 
                 Button {
                     Task { await appState.requestSetStaticRoutes() }
                 } label: {
-                    Label("设置静态路由", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                    Label("设置路由", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        .frame(maxWidth: .infinity)
                 }
                 .liquidGlassButton(size: .small)
                 .disabled(appState.isBusy)
+                .help("添加 11 条浙大校网静态路由")
+
+                Button {
+                    appState.showDeleteRouteConfirm = true
+                } label: {
+                    Label("删除路由", systemImage: "trash")
+                        .frame(maxWidth: .infinity)
+                }
+                .liquidGlassButton(size: .small)
+                .disabled(appState.isBusy)
+                .help("删除 11 条浙大校网静态路由")
             }
         }
     }

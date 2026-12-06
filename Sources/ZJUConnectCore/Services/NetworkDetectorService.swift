@@ -1,6 +1,12 @@
 import Foundation
 import CoreWLAN
 
+public enum ZjuWiFiKind: Equatable, Sendable {
+    case none
+    case zjuWlan
+    case zjuWlanSecure
+}
+
 public enum NetworkDetectorService {
     public static func detect() async -> NetworkDetectResult {
         var result = NetworkDetectResult()
@@ -18,9 +24,9 @@ public enum NetworkDetectorService {
 
         if !defaultTimedOut && defaultOutText.contains("Address:") {
             result.isDefaultDnsAvailable = true
-            // Check answer section (after "Name:") for 10.x.x.x
-            let answerSection = defaultOutText.components(separatedBy: "Name:").dropFirst().joined(separator: "Name:")
-            if answerSection.contains("Address: 10.") || answerSection.contains("Address:  10.") || answerSection.contains("10.10.") {
+            // Verify answer section (after "Name:") actually resolves dns1.zju.edu.cn to ZJU internal 10.10.x.x
+            // (rejects Fake-IP 198.18.x.x returned by local TUN DNS hijack).
+            if nslookupHasZjuInternalAnswer(defaultOutText) {
                 result.isZjuNet = true
                 result.isZjuDnsCorrect = true
             }
@@ -32,7 +38,7 @@ public enum NetworkDetectorService {
                 arguments: ["-q", "host", "-a", "name", "dns1.zju.edu.cn"],
                 timeoutSeconds: 3
             )
-            if scopedZjuDns.exitCode == 0 && scopedZjuDns.stdout.contains("ip_address: 10.") {
+            if scopedZjuDns.exitCode == 0 && scopedZjuDns.stdout.contains("ip_address: 10.10.") {
                 result.isDefaultDnsAvailable = true
                 result.isZjuNet = true
                 result.isZjuDnsCorrect = true
@@ -61,22 +67,23 @@ public enum NetworkDetectorService {
             let timedOut = zjuText.localizedCaseInsensitiveContains("timed out")
                 || zjuText.localizedCaseInsensitiveContains("no servers could be reached")
                 || zjuDnsOut.exitCode == -2
-            if !timedOut && zjuText.contains("Name:") {
+            if !timedOut && nslookupHasZjuInternalAnswer(zjuText) {
                 result.isZjuNet = true
             }
         }
 
-        // 3. Detect Wi-Fi SSID (ZJUWLAN / ZJUWLAN-Secure)
-        // 3. Detect Wi-Fi SSID (ZJUWLAN / ZJUWLAN-Secure) & fetch hardware ports once
+        // 3. Detect Wi-Fi (ZJUWLAN / ZJUWLAN-Secure) & fetch hardware ports once
         let ports = await NetworkInterfaceService.listHardwarePorts()
-        let ssid = await detectCurrentWiFiSSID(ports: ports)
-        if let ssid, ssid.contains("ZJUWLAN") {
-            if ssid.contains("ZJUWLAN-Secure") {
-                result.isZjuWlanSecure = true
-            } else {
-                result.isZjuWlan = true
-            }
+        let wifiKind = await detectZjuWiFiKind(ports: ports, isZjuNetDetected: result.isZjuNet)
+        switch wifiKind {
+        case .zjuWlan:
+            result.isZjuWlan = true
             result.isZjuNet = true
+        case .zjuWlanSecure:
+            result.isZjuWlanSecure = true
+            result.isZjuNet = true
+        case .none:
+            break
         }
 
         // 4. Detect ZJU Wired LAN (any active wired Ethernet / USB-C dock en* interface with 10.* IP and 10.* router).
@@ -133,29 +140,83 @@ public enum NetworkDetectorService {
         return result
     }
 
-    private static func detectCurrentWiFiSSID(ports: [HardwarePortInfo]) async -> String? {
-        if let ssid = CWWiFiClient.shared().interface()?.ssid(), !ssid.isEmpty {
-            return ssid
+    private static func detectZjuWiFiKind(ports: [HardwarePortInfo], isZjuNetDetected: Bool) async -> ZjuWiFiKind {
+        let cwIface = CWWiFiClient.shared().interface()
+        if let ssid = cwIface?.ssid(), !ssid.isEmpty {
+            if ssid.contains("ZJUWLAN-Secure") { return .zjuWlanSecure }
+            if ssid.contains("ZJUWLAN") { return .zjuWlan }
+            return .none
         }
 
-        // Fallback via ipconfig getsummary on Wi-Fi device
-        if let wifiPort = ports.first(where: { $0.isWiFi }) {
-            let summary = await ShellRunner.run(
-                executablePath: "/usr/sbin/ipconfig",
-                arguments: ["getsummary", wifiPort.device],
-                timeoutSeconds: 2
-            )
-            for line in summary.stdout.components(separatedBy: .newlines) {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if trimmed.hasPrefix("SSID :") {
-                    let value = trimmed.replacingOccurrences(of: "SSID :", with: "").trimmingCharacters(in: .whitespaces)
-                    if !value.isEmpty && value != "<redacted>" {
-                        return value
-                    }
+        // On macOS 14+, CoreWLAN and ipconfig redact SSID without Location Services permission.
+        // Fall back to public, non-redacted Wi-Fi DHCP + CoreWLAN security classification:
+        // - ZJUWLAN: 10.x IP & router + ZJU campus DNS (10.10.x.x) + Open Wi-Fi (CWSecurity.none)
+        // - ZJUWLAN-Secure: 10.x IP & router + ZJU campus DNS (10.10.x.x) + 802.1X Enterprise
+        // - Private dorm/lab routers (WPA2/WPA3 Personal or 192.168.x.x) remain `.none`.
+        let wifiDevice = cwIface?.interfaceName ?? ports.first(where: { $0.isWiFi })?.device
+        guard let wifiDevice, !wifiDevice.isEmpty else { return .none }
+        if let cwIface, (!cwIface.powerOn() || !cwIface.serviceActive()) {
+            return .none
+        }
+
+        let summary = await ShellRunner.run(
+            executablePath: "/usr/sbin/ipconfig",
+            arguments: ["getsummary", wifiDevice],
+            timeoutSeconds: 2
+        )
+        let security = cwIface?.security() ?? .unknown
+        return classifyZjuWiFiFromSummary(
+            summary.stdout,
+            security: security,
+            isZjuNetDetected: isZjuNetDetected
+        )
+    }
+
+    public static func classifyZjuWiFiFromSummary(
+        _ summary: String,
+        security: CWSecurity,
+        isZjuNetDetected: Bool
+    ) -> ZjuWiFiKind {
+        var has10IPv4 = false
+        var has10Router = false
+        var hasZjuDns = false
+
+        for rawLine in summary.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("SSID :") {
+                let value = trimmed.replacingOccurrences(of: "SSID :", with: "").trimmingCharacters(in: .whitespaces)
+                if !value.isEmpty && value != "<redacted>" {
+                    if value.contains("ZJUWLAN-Secure") { return .zjuWlanSecure }
+                    if value.contains("ZJUWLAN") { return .zjuWlan }
+                    return .none
                 }
+            } else if trimmed.hasPrefix("yiaddr 10.") || trimmed.hasPrefix("0 : 10.") {
+                has10IPv4 = true
+            } else if trimmed.hasPrefix("Router : 10.") || trimmed.hasPrefix("router (ip_mult): {10.") {
+                has10Router = true
+            } else if trimmed.hasPrefix("domain_name_server") && trimmed.contains("10.10.") {
+                hasZjuDns = true
             }
         }
-        return nil
+
+        guard has10IPv4 && has10Router && (hasZjuDns || isZjuNetDetected) else {
+            return .none
+        }
+
+        if security == .none {
+            return .zjuWlan
+        }
+        let enterpriseSecurities: [CWSecurity] = [
+            .enterprise,
+            .wpaEnterprise,
+            .wpaEnterpriseMixed,
+            .wpa2Enterprise,
+            .wpa3Enterprise
+        ]
+        if enterpriseSecurities.contains(security) {
+            return .zjuWlanSecure
+        }
+        return .none
     }
 
     private static func getRouterForDevice(_ bsdDevice: String) async -> String? {
@@ -176,6 +237,28 @@ public enum NetworkDetectorService {
             timeoutSeconds: 2
         )
         return parseDefaultRouterFromNetstat(netstat.stdout, device: bsdDevice)
+    }
+
+    /// Checks whether an `nslookup` answer section (strictly after `Name:`) contains a real ZJU internal
+    /// DNS IP (`10.10.x.x`, e.g., `10.10.0.21` for `dns1.zju.edu.cn`).
+    /// This prevents TUN DNS hijacking / Fake-IP responses (`198.18.x.x`) from falsely triggering ZJU campus detection.
+    public static func nslookupHasZjuInternalAnswer(_ output: String) -> Bool {
+        let parts = output.components(separatedBy: "Name:")
+        guard parts.count > 1 else { return false }
+        let answerSection = parts.dropFirst().joined(separator: "Name:")
+
+        for rawLine in answerSection.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("Address:") || trimmed.hasPrefix("Addresses:") else { continue }
+            let valuePart = trimmed.drop(while: { $0 != ":" }).dropFirst()
+            for token in valuePart.split(whereSeparator: { $0.isWhitespace || $0 == "," }) {
+                let ip = token.split(separator: "#").first.map(String.init) ?? String(token)
+                if AppSettings.isValidIPv4(ip), ip.hasPrefix("10.10.") {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Parses macOS `netstat -rn -f inet` output (`Destination Gateway Flags Netif [Expire]`).
