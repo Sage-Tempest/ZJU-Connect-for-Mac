@@ -299,6 +299,14 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
         }
     }
 
+    /// Direct TCP parameters that explicitly bypass macOS system proxies so fallback
+    /// connections can never loop back into ZJU Connect's own local HTTP/SOCKS5 proxy.
+    public static func makeDirectTCPParameters() -> NWParameters {
+        let params = NWParameters.tcp
+        params.preferNoProxies = true
+        return params
+    }
+
     private func connectViaUpstream(client: NWConnection, rawRequest: Data) {
         guard let port = NWEndpoint.Port(rawValue: upstreamPort) else {
             connectDirectly(client: client, rawRequest: rawRequest)
@@ -306,7 +314,7 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
         }
 
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(upstreamHost), port: port)
-        let upstream = NWConnection(to: endpoint, using: .tcp)
+        let upstream = NWConnection(to: endpoint, using: Self.makeDirectTCPParameters())
         guard trackConnection(upstream) else {
             closeConnection(client)
             upstream.cancel()
@@ -379,8 +387,15 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
             return
         }
 
+        let lowerHost = parsed.targetHost.lowercased()
+        let isLoopbackTarget = (lowerHost == "127.0.0.1" || lowerHost == "localhost" || lowerHost == "::1")
+        if isLoopbackTarget && parsed.targetPort == listenPort {
+            sendErrorAndClose(client, status: "508 Loop Detected")
+            return
+        }
+
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(parsed.targetHost), port: nwPort)
-        let remote = NWConnection(to: endpoint, using: .tcp)
+        let remote = NWConnection(to: endpoint, using: Self.makeDirectTCPParameters())
         guard trackConnection(remote) else {
             closeConnection(client)
             remote.cancel()

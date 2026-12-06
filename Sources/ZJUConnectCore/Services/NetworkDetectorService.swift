@@ -57,7 +57,8 @@ public enum NetworkDetectorService {
             }
         }
 
-        // 2. Fallback check against ZJU campus DNS 10.10.0.21
+        // 2. Fallback check against ZJU campus DNS 10.10.0.21 (and physical interface DHCP DNS if TUN is active).
+        // Require a genuine 10.x.x.x answer so third-party TUN Fake-IP (198.18.x.x) hijacks never cause false positives.
         if !result.isZjuNet {
             let zjuDnsOut = await ShellRunner.run(
                 executablePath: "/usr/bin/nslookup",
@@ -69,6 +70,23 @@ public enum NetworkDetectorService {
                 || zjuText.localizedCaseInsensitiveContains("no servers could be reached")
                 || zjuDnsOut.exitCode == -2
             if !timedOut && nslookupHasZjuInternalAnswer(zjuText) {
+                result.isZjuNet = true
+            }
+        }
+
+        if !result.isZjuNet, let bypass = await NetworkInterfaceService.detectUnderlayBypassIfNeeded(),
+           bypass.localDNSServer != NetworkInterfaceService.fallbackPublicDNSServer,
+           bypass.localDNSServer != "10.10.0.21" {
+            let physicalDnsOut = await ShellRunner.run(
+                executablePath: "/usr/bin/nslookup",
+                arguments: ["-timeout=2", "-retry=1", "dns1.zju.edu.cn", bypass.localDNSServer],
+                timeoutSeconds: 4
+            )
+            let physText = physicalDnsOut.combined
+            let timedOut = physText.localizedCaseInsensitiveContains("timed out")
+                || physText.localizedCaseInsensitiveContains("no servers could be reached")
+                || physicalDnsOut.exitCode == -2
+            if !timedOut && nslookupHasZjuInternalAnswer(physText) {
                 result.isZjuNet = true
             }
         }

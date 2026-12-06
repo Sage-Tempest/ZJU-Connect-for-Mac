@@ -1016,6 +1016,16 @@ struct CoreTests {
         #expect(nasRes.success == false)
         #expect(nasRes.friendlyMessage.contains("切换为 Wi-Fi"))
 
+        let nonCampusEnv = WebLoginService.interpretLoginOutput(
+            text: sslTraceback,
+            exitCode: 1,
+            isInternetAvailable: true,
+            isZjuNet: false,
+            isZjuWlan: false
+        )
+        #expect(nonCampusEnv.success == false)
+        #expect(nonCampusEnv.friendlyMessage == "当前不是校园网环境，请通过 RVPN 访问校园网。")
+
         let okRes = WebLoginService.interpretLoginOutput(text: "[Already Online]", exitCode: 0)
         #expect(okRes.success == true)
     }
@@ -1105,5 +1115,156 @@ struct CoreTests {
                 isZjuNetDetected: true
             ) == .none
         )
+    }
+
+    @Test("Third-party TUN detection, physical underlay interface, and DNS parsing")
+    func thirdPartyTunUnderlayBypassDetection() {
+        let tunNetstat = """
+        Routing tables
+
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            10.131.191.131     UGScg                 en0
+        1                  198.18.0.1         UGSc             utun1024
+        2/7                198.18.0.1         UGSc             utun1024
+        8/5                198.18.0.1         UGSc             utun1024
+        128.0/1            198.18.0.1         UGSc             utun1024
+        198.18.0.1         198.18.0.1         UH               utun1024
+        """
+        let ipMap = ["en0": "10.131.191.107", "utun1024": "198.18.0.1"]
+
+        let detected = NetworkInterfaceService.detectActiveThirdPartyTun(
+            netstatOutput: tunNetstat,
+            ipv4Map: ipMap
+        )
+        #expect(detected?.interface == "utun1024")
+        #expect(detected?.usesFakeIPRange == true)
+
+        let physical = NetworkInterfaceService.detectPhysicalDefaultInterface(
+            netstatOutput: tunNetstat,
+            ipv4Map: ipMap
+        )
+        #expect(physical == "en0")
+
+        let cleanNetstat = """
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            192.168.1.1        UGScg                 en0
+        127.0.0.1          127.0.0.1          UH                    lo0
+        """
+        #expect(NetworkInterfaceService.detectActiveThirdPartyTun(netstatOutput: cleanNetstat, ipv4Map: ["en0": "192.168.1.10"]) == nil)
+
+        #expect(NetworkInterfaceService.parseFirstUsableDNS(from: "10.131.191.131\n") == "10.131.191.131")
+        #expect(NetworkInterfaceService.parseFirstUsableDNS(from: "domain_name_server (ip_mult): {198.18.0.2, 127.0.0.1, 10.10.0.21}") == "10.10.0.21")
+        #expect(NetworkInterfaceService.parseFirstUsableDNS(from: "198.18.0.2\n127.0.0.1") == nil)
+        #expect(NetworkInterfaceService.parseFirstUsableDNS(from: "0.0.0.0, 169.254.10.1, 198.19.0.5, 223.5.5.5") == "223.5.5.5")
+
+        // USB-C Ethernet default route takes precedence over secondary Wi-Fi, and non-Fake-IP TUN is still detected
+        let dualNicNetstat = """
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            10.97.32.1         UGScg                 en7
+        default            10.180.0.1         UGScIg                en0
+        0/1                172.19.0.1         UGSc                utun5
+        128.0/1            172.19.0.1         UGSc                utun5
+        """
+        let dualIpMap = ["en0": "10.180.1.20", "en7": "10.97.40.12", "utun5": "172.19.0.1"]
+        let nonFakeTun = NetworkInterfaceService.detectActiveThirdPartyTun(netstatOutput: dualNicNetstat, ipv4Map: dualIpMap)
+        #expect(nonFakeTun?.interface == "utun5")
+        #expect(nonFakeTun?.usesFakeIPRange == false)
+        #expect(NetworkInterfaceService.detectPhysicalDefaultInterface(netstatOutput: dualNicNetstat, ipv4Map: dualIpMap) == "en7")
+    }
+
+    @Test("zju-connect CLI arguments include bind-interface and local-dns-server when set")
+    func zjuConnectUnderlayBypassArguments() {
+        let opts = ZjuConnectLaunchOptions(
+            protocolName: "atrust",
+            username: "3200100000",
+            password: "secret",
+            bindInterface: "en0",
+            localDnsServer: "10.131.191.131"
+        )
+        let args = opts.buildArguments()
+        if let bindIdx = args.firstIndex(of: "--bind-interface") {
+            #expect(args[bindIdx + 1] == "en0")
+        } else {
+            Issue.record("Missing --bind-interface argument")
+        }
+        if let dnsIdx = args.firstIndex(of: "--local-dns-server") {
+            #expect(args[dnsIdx + 1] == "10.131.191.131")
+        } else {
+            Issue.record("Missing --local-dns-server argument")
+        }
+
+        let defaultArgs = ZjuConnectLaunchOptions(
+            protocolName: "atrust",
+            username: "3200100000",
+            password: "secret"
+        ).buildArguments()
+        #expect(!defaultArgs.contains("--bind-interface"))
+        #expect(!defaultArgs.contains("--local-dns-server"))
+    }
+
+    @Test("UpstreamProxyRelay direct TCP parameters explicitly bypass macOS system proxies")
+    func upstreamRelayDirectParametersBypassSystemProxy() {
+        let params = UpstreamProxyRelay.makeDirectTCPParameters()
+        #expect(params.preferNoProxies == true)
+    }
+
+    @Test("UpstreamProxyRelay rejects self-loopback target with 508 Loop Detected")
+    func upstreamRelayRejectsSelfLoop() async throws {
+        // Point upstream to an unused high port so relay immediately starts in directFallback mode
+        let relay = try #require(UpstreamProxyRelay(upstreamURLString: "http://127.0.0.1:1"))
+        let state = try await relay.start()
+        defer { relay.stop() }
+        #expect(state == .directFallback)
+
+        let port = relay.listenPort
+        #expect(port > 0)
+
+        let response = try await sendRawLoopbackHTTPRequest(
+            port: port,
+            request: "CONNECT 127.0.0.1:\(port) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        #expect(response.contains("508 Loop Detected"))
+    }
+}
+
+private func sendRawLoopbackHTTPRequest(port: UInt16, request: String) async throws -> String {
+    try await withCheckedThrowingContinuation { continuation in
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            continuation.resume(throwing: NSError(domain: "CoreTests", code: 1))
+            return
+        }
+        defer { Darwin.close(fd) }
+
+        var tv = timeval(tv_sec: 2, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+
+        let connectRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connectRes == 0 else {
+            continuation.resume(throwing: NSError(domain: "CoreTests", code: 2))
+            return
+        }
+
+        let payload = Array(request.utf8)
+        _ = payload.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, payload.count, 0) }
+
+        var buf = [UInt8](repeating: 0, count: 512)
+        let n = Darwin.recv(fd, &buf, buf.count, 0)
+        let str = n > 0 ? String(decoding: buf.prefix(n), as: UTF8.self) : ""
+        continuation.resume(returning: str)
     }
 }

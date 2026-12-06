@@ -14,6 +14,7 @@ public enum WebLoginService {
         sourceIP: String,
         portalURL: String,
         isInternetAvailable: Bool = false,
+        isZjuNet: Bool = true,
         isZjuWlan: Bool = false
     ) async -> WebLoginResult {
         let ipArg = sourceIP.isEmpty ? "default" : sourceIP
@@ -35,6 +36,7 @@ public enum WebLoginService {
             text: text,
             exitCode: output.exitCode,
             isInternetAvailable: isInternetAvailable,
+            isZjuNet: isZjuNet,
             isZjuWlan: isZjuWlan
         )
     }
@@ -43,6 +45,7 @@ public enum WebLoginService {
         text: String,
         exitCode: Int32,
         isInternetAvailable: Bool = false,
+        isZjuNet: Bool = true,
         isZjuWlan: Bool = false
     ) -> WebLoginResult {
         if text.contains("[Login Successful]") || text.contains("[Already Online]") {
@@ -94,9 +97,14 @@ public enum WebLoginService {
             || text.contains("NewConnectionError")
             || text.contains("RemoteDisconnected")
         if isConnectionOrSSL {
-            let message = (isInternetAvailable && !isZjuWlan)
-                ? "当前网络已联网，无需网页认证登录。"
-                : "无法连接认证门户，请确认已连入 ZJUWLAN，或先关闭其他代理的 TUN 模式。"
+            let message: String
+            if !isZjuNet {
+                message = "当前不是校园网环境，请通过 RVPN 访问校园网。"
+            } else if isInternetAvailable && !isZjuWlan {
+                message = "当前网络已联网，无需网页认证登录。"
+            } else {
+                message = "无法连接认证门户，请确认已连入 ZJUWLAN，或先关闭其他代理的 TUN 模式。"
+            }
             return WebLoginResult(success: false, rawOutput: text, friendlyMessage: message)
         }
 
