@@ -667,6 +667,26 @@ public struct MainView: View {
             SubtleDivider()
 
             infoRow(label: "认证门户", value: appState.settings.resolvedWebLoginURL)
+
+            if appState.lastDetectResult.isInternetAvailable && !appState.lastDetectResult.isZjuWlan && !appState.isWebLogged {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AppDesign.successGreen)
+                    Text("当前网络已联网，无需重复登录")
+                        .font(AppTypography.captionMedium)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(AppDesign.successGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(AppDesign.successGreen.opacity(0.28), lineWidth: 0.75)
+                )
+            }
         }
     }
 

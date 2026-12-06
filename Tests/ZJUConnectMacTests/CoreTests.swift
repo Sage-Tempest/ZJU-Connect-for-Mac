@@ -967,4 +967,47 @@ struct CoreTests {
         let fallback = UpdateCheckService.extractReleaseNotesSummary(from: "")
         #expect(fallback.contains("GitHub"))
     }
+
+    @Test("WebLoginService maps SSLEOFError, timeout, and tracebacks to concise messages")
+    func webLoginFriendlyErrorInterpretation() {
+        let sslTraceback = """
+        [Init]
+        Traceback (most recent call last):
+        requests.exceptions.SSLError: HTTPSConnectionPool(host='net.zju.edu.cn', port=443): Max retries exceeded with url: / (Caused by SSLError(SSLEOFError(8, '[SSL: UNEXPECTED_EOF_WHILE_READING]')))
+        """
+        let alreadyOnlineEnv = WebLoginService.interpretLoginOutput(
+            text: sslTraceback,
+            exitCode: 1,
+            isInternetAvailable: true,
+            isZjuWlan: false
+        )
+        #expect(alreadyOnlineEnv.success == false)
+        #expect(alreadyOnlineEnv.friendlyMessage == "当前网络已联网，无需网页认证登录。")
+        #expect(!alreadyOnlineEnv.friendlyMessage.contains("Traceback"))
+        #expect(alreadyOnlineEnv.rawOutput.contains("SSLEOFError"))
+
+        let offlineEnv = WebLoginService.interpretLoginOutput(
+            text: sslTraceback,
+            exitCode: 1,
+            isInternetAvailable: false,
+            isZjuWlan: false
+        )
+        #expect(offlineEnv.friendlyMessage.contains("无法连接认证门户"))
+        #expect(!offlineEnv.friendlyMessage.contains("Traceback"))
+
+        let timeoutRes = WebLoginService.interpretLoginOutput(
+            text: "requests.exceptions.ReadTimeout: HTTPSConnectionPool timed out.",
+            exitCode: 1
+        )
+        #expect(timeoutRes.friendlyMessage.contains("超时"))
+
+        let unknownTraceback = WebLoginService.interpretLoginOutput(
+            text: "Traceback (most recent call last):\nRuntimeError: boom",
+            exitCode: 1
+        )
+        #expect(unknownTraceback.friendlyMessage == "网页认证登录失败，详情请查看运行日志。")
+
+        let okRes = WebLoginService.interpretLoginOutput(text: "[Already Online]", exitCode: 0)
+        #expect(okRes.success == true)
+    }
 }

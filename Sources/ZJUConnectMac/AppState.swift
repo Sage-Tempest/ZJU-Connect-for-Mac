@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "0.2.25-dev"
+    public static let appVersion = "0.2.26-dev"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -962,7 +962,9 @@ public final class AppState: ObservableObject {
             username: settings.username,
             password: password,
             sourceIP: ip,
-            portalURL: portalURL
+            portalURL: portalURL,
+            isInternetAvailable: lastDetectResult.isInternetAvailable,
+            isZjuWlan: lastDetectResult.isZjuWlan
         )
 
         isBusy = false
@@ -971,8 +973,10 @@ public final class AppState: ObservableObject {
             logManager.append("登录成功！")
             postNotification(title: "网页认证登录", body: "登录成功！")
         } else {
-            logManager.append("登录失败！")
-            logManager.append(result.friendlyMessage)
+            logManager.append("登录失败：\(result.friendlyMessage)")
+            if !result.rawOutput.isEmpty && result.rawOutput != result.friendlyMessage {
+                logManager.append(result.rawOutput)
+            }
             showError(result.friendlyMessage)
         }
         onStatusChanged?()

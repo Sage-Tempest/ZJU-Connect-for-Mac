@@ -12,7 +12,9 @@ public enum WebLoginService {
         username: String,
         password: String,
         sourceIP: String,
-        portalURL: String
+        portalURL: String,
+        isInternetAvailable: Bool = false,
+        isZjuWlan: Bool = false
     ) async -> WebLoginResult {
         let ipArg = sourceIP.isEmpty ? "default" : sourceIP
         let output = await ShellRunner.run(
@@ -29,6 +31,20 @@ public enum WebLoginService {
         )
 
         let text = output.combined.trimmingCharacters(in: .whitespacesAndNewlines)
+        return interpretLoginOutput(
+            text: text,
+            exitCode: output.exitCode,
+            isInternetAvailable: isInternetAvailable,
+            isZjuWlan: isZjuWlan
+        )
+    }
+
+    public static func interpretLoginOutput(
+        text: String,
+        exitCode: Int32,
+        isInternetAvailable: Bool = false,
+        isZjuWlan: Bool = false
+    ) -> WebLoginResult {
         if text.contains("[Login Successful]") || text.contains("[Already Online]") {
             return WebLoginResult(success: true, rawOutput: text, friendlyMessage: "登录成功！")
         }
@@ -37,7 +53,7 @@ public enum WebLoginService {
             return WebLoginResult(
                 success: false,
                 rawOutput: text,
-                friendlyMessage: "IP 不在 DHCP 表中！\n这通常表明您正在使用不支持网页认证登录的有线网 / ZJUWLAN-Secure\n详细信息为：\n\(text)"
+                friendlyMessage: "当前网络不支持网页认证（IP 不在 DHCP 表中），请确认已连入 ZJUWLAN。"
             )
         }
 
@@ -45,11 +61,46 @@ public enum WebLoginService {
             return WebLoginResult(
                 success: false,
                 rawOutput: text,
-                friendlyMessage: "登录失败！\n请检查设置中的网络账号和密码是否设置正确！\n详细信息为：\n\(text)"
+                friendlyMessage: "网络账号或密码错误，请前往「设置 → 通用」检查后重试。"
             )
         }
 
-        let msg = text.isEmpty ? "登录失败（进程退出码 \(output.exitCode)）" : text
+        let isTimeout = text.contains("ReadTimeout")
+            || text.contains("ConnectTimeout")
+            || text.localizedCaseInsensitiveContains("timed out")
+            || exitCode == -1
+        if isTimeout {
+            return WebLoginResult(
+                success: false,
+                rawOutput: text,
+                friendlyMessage: "连接认证门户超时，请检查网络后重试。"
+            )
+        }
+
+        let isConnectionOrSSL = text.contains("SSLEOFError")
+            || text.contains("SSLError")
+            || text.contains("UNEXPECTED_EOF_WHILE_READING")
+            || text.contains("MaxRetryError")
+            || text.contains("ConnectionError")
+            || text.contains("ConnectionRefusedError")
+            || text.contains("NewConnectionError")
+            || text.contains("RemoteDisconnected")
+        if isConnectionOrSSL {
+            let message = (isInternetAvailable && !isZjuWlan)
+                ? "当前网络已联网，无需网页认证登录。"
+                : "无法连接认证门户，请确认已连入 ZJUWLAN，或先关闭其他代理的 TUN 模式。"
+            return WebLoginResult(success: false, rawOutput: text, friendlyMessage: message)
+        }
+
+        if text.contains("Traceback (most recent call last)") {
+            return WebLoginResult(
+                success: false,
+                rawOutput: text,
+                friendlyMessage: "网页认证登录失败，详情请查看运行日志。"
+            )
+        }
+
+        let msg = text.isEmpty ? "登录失败（进程退出码 \(exitCode)）" : text
         return WebLoginResult(success: false, rawOutput: text, friendlyMessage: msg)
     }
 
