@@ -23,17 +23,23 @@ public enum NetworkDetectorService {
             || defaultOutText.localizedCaseInsensitiveContains("no servers could be reached")
             || defaultDnsOut.exitCode == -2
 
-        if !defaultTimedOut && defaultOutText.contains("Address:") {
-            result.isDefaultDnsAvailable = true
+        let defaultDnsServerFailed = defaultOutText.localizedCaseInsensitiveContains("SERVFAIL")
+            || defaultOutText.localizedCaseInsensitiveContains("REFUSED")
+        if !defaultTimedOut && !defaultDnsServerFailed && defaultOutText.contains("Address:") {
             // Verify answer section (after "Name:") actually resolves dns1.zju.edu.cn to ZJU internal 10.10.x.x
             // (rejects Fake-IP 198.18.x.x returned by local TUN DNS hijack).
             if nslookupHasZjuInternalAnswer(defaultOutText) {
+                result.isDefaultDnsAvailable = true
                 result.isZjuNet = true
                 result.isZjuDnsCorrect = true
+            } else if defaultOutText.contains("Name:") || defaultOutText.localizedCaseInsensitiveContains("NXDOMAIN") {
+                result.isDefaultDnsAvailable = true
             }
-        } else {
-            // Check macOS mDNSResponder directly (covers scoped VPN / per-domain resolvers
-            // that /usr/bin/nslookup's /etc/resolv.conf reader misses).
+        }
+
+        // Check macOS mDNSResponder directly whenever default nslookup didn't confirm ZJU DNS
+        // (covers scoped VPN / per-domain resolvers that /usr/bin/nslookup's /etc/resolv.conf reader misses).
+        if !result.isZjuDnsCorrect {
             let scopedZjuDns = await ShellRunner.run(
                 executablePath: "/usr/bin/dscacheutil",
                 arguments: ["-q", "host", "-a", "name", "dns1.zju.edu.cn"],
@@ -43,22 +49,24 @@ public enum NetworkDetectorService {
                 result.isDefaultDnsAvailable = true
                 result.isZjuNet = true
                 result.isZjuDnsCorrect = true
-            } else {
-                // Off-campus DNS servers often drop/time out internal-only dns1.zju.edu.cn;
-                // verify default DNS health against a public campus domain using macOS resolver.
-                let publicDnsOut = await ShellRunner.run(
-                    executablePath: "/usr/bin/dscacheutil",
-                    arguments: ["-q", "host", "-a", "name", "www.zju.edu.cn"],
-                    timeoutSeconds: 3
-                )
-                if publicDnsOut.exitCode == 0 && publicDnsOut.stdout.contains("ip_address:") {
-                    result.isDefaultDnsAvailable = true
-                }
+            }
+        }
+
+        if !result.isDefaultDnsAvailable {
+            // Off-campus DNS servers often drop/time out internal-only dns1.zju.edu.cn;
+            // verify default DNS health against a public campus domain using macOS resolver.
+            let publicDnsOut = await ShellRunner.run(
+                executablePath: "/usr/bin/dscacheutil",
+                arguments: ["-q", "host", "-a", "name", "www.zju.edu.cn"],
+                timeoutSeconds: 3
+            )
+            if publicDnsOut.exitCode == 0 && publicDnsOut.stdout.contains("ip_address:") {
+                result.isDefaultDnsAvailable = true
             }
         }
 
         // 2. Fallback check against ZJU campus DNS 10.10.0.21 (and physical interface DHCP DNS if TUN is active).
-        // Require a genuine 10.x.x.x answer so third-party TUN Fake-IP (198.18.x.x) hijacks never cause false positives.
+        // Require a genuine 10.10.x.x answer so third-party TUN Fake-IP (198.18.x.x) hijacks never cause false positives.
         if !result.isZjuNet {
             let zjuDnsOut = await ShellRunner.run(
                 executablePath: "/usr/bin/nslookup",
@@ -209,7 +217,7 @@ public enum NetworkDetectorService {
                     if value.contains("ZJUWLAN") { return .zjuWlan }
                     return .none
                 }
-            } else if trimmed.hasPrefix("yiaddr 10.") || trimmed.hasPrefix("0 : 10.") {
+            } else if trimmed.hasPrefix("yiaddr 10.") || trimmed.hasPrefix("yiaddr = 10.") || trimmed.hasPrefix("0 : 10.") {
                 has10IPv4 = true
             } else if trimmed.hasPrefix("Router : 10.") || trimmed.hasPrefix("router (ip_mult): {10.") {
                 has10Router = true
@@ -297,21 +305,25 @@ public enum NetworkDetectorService {
             executablePath: "/usr/sbin/networksetup",
             arguments: ["-listnetworkserviceorder"]
         )
+        return parseNetworkServiceOrder(out.stdout)
+    }
+
+    public static func parseNetworkServiceOrder(_ output: String) -> [String: String] {
         var mapping: [String: String] = [:]
         var lastServiceName: String?
 
-        for line in out.stdout.components(separatedBy: .newlines) {
+        for line in output.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("("), let closeIdx = trimmed.firstIndex(of: ")") {
+            if trimmed.hasPrefix("(Hardware Port:"), let deviceRange = trimmed.range(of: "Device: ") {
+                let rest = trimmed[deviceRange.upperBound...]
+                let device = rest.prefix(while: { $0 != ")" && $0 != "," }).trimmingCharacters(in: .whitespaces)
+                if let svc = lastServiceName, !device.isEmpty {
+                    mapping[device] = svc
+                }
+            } else if trimmed.hasPrefix("("), let closeIdx = trimmed.firstIndex(of: ")") {
                 let afterParen = trimmed[trimmed.index(after: closeIdx)...].trimmingCharacters(in: .whitespaces)
-                if !afterParen.hasPrefix("Hardware Port:") && !afterParen.isEmpty {
+                if !afterParen.isEmpty {
                     lastServiceName = afterParen
-                } else if let deviceRange = trimmed.range(of: "Device: ") {
-                    let rest = trimmed[deviceRange.upperBound...]
-                    let device = rest.prefix(while: { $0 != ")" && $0 != "," }).trimmingCharacters(in: .whitespaces)
-                    if let svc = lastServiceName, !device.isEmpty {
-                        mapping[device] = svc
-                    }
                 }
             }
         }

@@ -60,7 +60,19 @@ public enum L2TPService {
         guard let content = try? String(contentsOfFile: "/etc/ppp/options", encoding: .utf8) else {
             return false
         }
-        return content.contains("plugin L2TP.ppp") && content.contains("l2tpnoipsec")
+        return parsePPPNoIPSecOptions(content)
+    }
+
+    public static func parsePPPNoIPSecOptions(_ content: String) -> Bool {
+        var hasPlugin = false
+        var hasNoIPSec = false
+        for rawLine in content.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line == "plugin L2TP.ppp" { hasPlugin = true }
+            if line == "l2tpnoipsec" { hasNoIPSec = true }
+        }
+        return hasPlugin && hasNoIPSec
     }
 
     /// Configures `/etc/ppp/options` with `plugin L2TP.ppp` and `l2tpnoipsec`
@@ -244,7 +256,7 @@ public enum L2TPService {
 
         var commands: [String] = []
         for entry in zjuStaticRoutes {
-            commands.append("/sbin/route -n delete -net \(entry.cidr) >/dev/null 2>&1 || true")
+            commands.append("{ /sbin/route -n delete -net \(entry.cidr) >/dev/null 2>&1 || true; }")
             commands.append("/sbin/route -n add -net \(entry.cidr) \(gateway)")
         }
 

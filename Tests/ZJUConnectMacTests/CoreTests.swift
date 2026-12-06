@@ -1228,6 +1228,63 @@ struct CoreTests {
         )
         #expect(response.contains("508 Loop Detected"))
     }
+
+    @Test("Audit regression guards: timeout code, PPP options, parenthesized ports, percent-encoding, IPv4, StreamEventParser, and self-export")
+    func auditRegressionGuards() async throws {
+        // 1. WebLoginService timeout exit code is -2 (not -1)
+        let timeoutRes = WebLoginService.interpretLoginOutput(text: "", exitCode: -2)
+        #expect(timeoutRes.friendlyMessage.contains("超时"))
+        let launchErrRes = WebLoginService.interpretLoginOutput(text: "", exitCode: -1)
+        #expect(!launchErrRes.friendlyMessage.contains("超时"))
+
+        // 2. L2TPService ignores commented-out /etc/ppp/options lines
+        #expect(L2TPService.parsePPPNoIPSecOptions("# plugin L2TP.ppp\n# l2tpnoipsec\n") == false)
+        #expect(L2TPService.parsePPPNoIPSecOptions("plugin L2TP.ppp\nl2tpnoipsec\n") == true)
+
+        // 3. NetworkDetectorService handles hardware port names containing parentheses
+        let orderOutput = """
+        An asterisk (*) denotes that a network service is disabled.
+        (1) USB 10/100/1000 LAN 2
+        (Hardware Port: USB 10/100/1000 LAN (2), Device: en7)
+
+        (2) Wi-Fi
+        (Hardware Port: Wi-Fi, Device: en0)
+        """
+        let map = NetworkDetectorService.parseNetworkServiceOrder(orderOutput)
+        #expect(map["en7"] == "USB 10/100/1000 LAN 2")
+        #expect(map["en0"] == "Wi-Fi")
+
+        // 4. UpstreamProxyRelay preserves percent-encoding & validates IPv6 brackets
+        let rawReq = Data("GET http://example.com/a%20b/c%2Fd?q=x%20y HTTP/1.1\r\nHost: example.com\r\n\r\n".utf8)
+        let parsed = try #require(UpstreamProxyRelay.parseHTTPProxyRequest(rawReq))
+        let forwarded = String(decoding: parsed.directForwardData, as: UTF8.self)
+        #expect(forwarded.hasPrefix("GET /a%20b/c%2Fd?q=x%20y HTTP/1.1\r\n"))
+        #expect(UpstreamProxyRelay.splitHostPort("[]", defaultPort: 80) == nil)
+        #expect(UpstreamProxyRelay.splitHostPort("[::1]:abc", defaultPort: 80) == nil)
+        #expect(UpstreamProxyRelay.splitHostPort("[::1]:443", defaultPort: 80)?.1 == 443)
+
+        // 5. AppSettings.isValidIPv4 rejects signed integers
+        #expect(AppSettings.isValidIPv4("+1.2.3.4") == false)
+        #expect(AppSettings.isValidIPv4("-0.0.0.0") == false)
+
+        // 6. StreamEventParser does not re-fire pre-ready permission/login errors on .ready
+        let parser = StreamEventParser(tunMode: true)
+        _ = parser.feed(Data("permission denied while probing optional hook\n".utf8))
+        let readyEvents = parser.feed(Data("VPN client started\n".utf8))
+        #expect(readyEvents.contains(.ready))
+        #expect(!readyEvents.contains(.accessDenied))
+
+        // 7. LogManager redacts --password=... and safely handles self-export
+        let sanitized = await MainActor.run { LogManager.sanitize("cmd --password=mysecret --ok") }
+        #expect(sanitized.contains("mysecret") == false)
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("log-self-export-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let manager = await MainActor.run { LogManager(logsDirectory: tmpDir) }
+        await MainActor.run { manager.append("self export line") }
+        let activeURL = await MainActor.run { manager.logFileURL }
+        try await MainActor.run { try manager.export(to: activeURL) }
+        #expect(FileManager.default.fileExists(atPath: activeURL.path))
+    }
 }
 
 private func sendRawLoopbackHTTPRequest(port: UInt16, request: String) async throws -> String {

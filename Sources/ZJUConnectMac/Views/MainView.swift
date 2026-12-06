@@ -299,7 +299,7 @@ public struct MainView: View {
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .liquidGlassCapsule()
+                    .liquidGlassCapsule(interactive: true)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -524,7 +524,9 @@ public struct MainView: View {
     private var logOverviewSnapshot: LogOverviewSnapshot {
         let d = appState.lastDetectResult
         let proxyStatus: String
-        if appState.isSystemProxySet {
+        if appState.isRvpnConnected && appState.isActiveRvpnTunMode {
+            proxyStatus = "TUN 模式接管"
+        } else if appState.isSystemProxySet {
             proxyStatus = "本应用 (:\(appState.activeHttpPort))"
         } else if d.isProxyEnabled {
             proxyStatus = "由其他应用接管"
@@ -532,6 +534,7 @@ public struct MainView: View {
             proxyStatus = "未开启"
         }
         return LogOverviewSnapshot(
+            hasCompletedDetect: appState.hasCompletedInitialDetect,
             isInternetAvailable: d.isInternetAvailable,
             networkBadge: networkEnvironmentBadge,
             defaultDnsOK: d.isDefaultDnsAvailable,
@@ -582,7 +585,7 @@ public struct MainView: View {
                 .controlSize(.small)
                 .labelsHidden()
                 .disabled(
-                    appState.settings.tunMode
+                    appState.isActiveRvpnTunMode
                     || appState.isBusy
                     || appState.isUpdatingProxy
                     || (appState.isRvpnConnected && !appState.isRvpnReady)
@@ -870,7 +873,7 @@ public struct MainView: View {
     }
 
     private var systemProxySubtitle: String {
-        if appState.settings.tunMode {
+        if appState.isActiveRvpnTunMode {
             return "TUN 模式下已由虚拟网卡接管"
         }
         if appState.isRvpnConnected {
@@ -936,6 +939,7 @@ public struct MainView: View {
 }
 
 private struct LogOverviewSnapshot: Equatable {
+    let hasCompletedDetect: Bool
     let isInternetAvailable: Bool
     let networkBadge: String
     let defaultDnsOK: Bool
@@ -1024,11 +1028,19 @@ private struct LogDrawerView: View {
                     Spacer()
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(overview.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
+                            .fill(
+                                !overview.hasCompletedDetect
+                                    ? Color.secondary
+                                    : (overview.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
+                            )
                             .frame(width: 6, height: 6)
-                        Text(overview.isInternetAvailable ? "网络畅通" : "离线")
+                        Text(!overview.hasCompletedDetect ? "检测中..." : (overview.isInternetAvailable ? "网络畅通" : "离线"))
                             .font(AppTypography.badge)
-                            .foregroundStyle(overview.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
+                            .foregroundStyle(
+                                !overview.hasCompletedDetect
+                                    ? Color.secondary
+                                    : (overview.isInternetAvailable ? AppDesign.successGreen : AppDesign.warningAmber)
+                            )
                     }
                 }
 
@@ -1037,10 +1049,10 @@ private struct LogDrawerView: View {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
                     GridRow {
                         overviewMetric(label: "当前网络", value: overview.networkBadge)
-                        overviewMetric(label: "默认 DNS", value: overview.defaultDnsOK ? "解析正常" : "异常")
+                        overviewMetric(label: "默认 DNS", value: !overview.hasCompletedDetect ? "检测中..." : (overview.defaultDnsOK ? "解析正常" : "异常"))
                     }
                     GridRow {
-                        overviewMetric(label: "校内 DNS", value: overview.zjuDnsOK ? "已生效 (10.x)" : "未命中")
+                        overviewMetric(label: "校内 DNS", value: !overview.hasCompletedDetect ? "检测中..." : (overview.zjuDnsOK ? "已生效 (10.x)" : "未命中"))
                         overviewMetric(label: "系统代理", value: overview.proxyStatus)
                     }
                 }

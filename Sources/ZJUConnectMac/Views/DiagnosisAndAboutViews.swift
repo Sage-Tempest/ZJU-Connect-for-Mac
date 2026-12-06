@@ -100,6 +100,7 @@ public struct DiagnosisSheet: View {
         .frame(width: 560)
         .fixedSize(horizontal: true, vertical: true)
         .background { AmbientGlassBackdrop(tone: .idle) }
+        .onExitCommand { dismiss() }
     }
 
     private func diagRow(_ title: String, ok: Bool, detail: String? = nil, neutral: Bool = false) -> some View {
@@ -266,6 +267,7 @@ public struct AboutSheet: View {
         .frame(width: 500)
         .fixedSize(horizontal: true, vertical: true)
         .background { AmbientGlassBackdrop(tone: .idle) }
+        .onExitCommand { dismiss() }
     }
 
     private func creditItem(name: String, desc: String, url: String) -> some View {
@@ -396,6 +398,7 @@ public struct UpdateAvailableSheet: View {
         .frame(width: 520)
         .fixedSize(horizontal: true, vertical: true)
         .background { AmbientGlassBackdrop(tone: .idle) }
+        .onExitCommand { dismiss() }
     }
 }
 
@@ -528,39 +531,39 @@ public struct GuideSheet: View {
                             guideCard(
                                 step: "1",
                                 title: "填写浙大网络账号与密码",
-                                body: "点击主界面底部的「设置」→「通用」，填写学号/工号及网络密码（注意：部分同学的网络密码与浙大统一身份认证密码不同）。密码会加密保存在 macOS 钥匙串中。"
+                                body: "点击主界面底部的「设置 → 通用」，填写学号/工号及网络密码（注意：部分同学的网络密码与浙大统一身份认证密码不同）。密码会加密保存在 macOS 钥匙串中。"
                             )
                             guideCard(
                                 step: "2",
                                 title: "一键连接校外 RVPN",
-                                body: "保持主界面「工作模式」为 RVPN，并确认「接管系统代理」开关处于开启状态。点击「连接服务器」，按弹窗完成图形点选或短信验证码后，即可直接访问 CC98、NexusHD、浙大图书馆等全部校内资源。"
+                                body: "将顶部模式切换条选为「RVPN 连接」，并确认「接管系统代理」开关处于开启状态。点击「连接服务器」，按弹窗完成图形点选或短信验证码后，即可直接访问 CC98、NexusHD、浙大图书馆等全部校内资源。"
                             )
                             guideCard(
                                 step: "3",
-                                title: "断开自动还原 & 菜单栏驻留",
-                                body: "关闭主窗口会自动最小化到右上角菜单栏（不会断网）；断开服务器或彻底退出应用时，系统代理会自动清理或恢复为你原本的代理设置。"
+                                title: "实时状态感知 & 断开自动还原",
+                                body: "主界面右上角徽章会随网络切换自动更新（点击可立即刷新）；关闭主窗口会自动最小化到菜单栏（不断网）；断开服务器或退出应用时，系统代理会自动清理或还原为原有代理。"
                             )
                         case .proxyCoexistence:
                             guideCard(
                                 step: "1",
                                 title: "开启上游 HTTP 代理串联",
-                                body: "打开「设置」→「代理共存」，勾选「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入本地代理工具的混合端口，如 http://127.0.0.1:7890），点击「应用」后重连 RVPN。"
+                                body: "打开「设置 → 代理共存」，开启「非校网流量转发给上游 HTTP 代理」，点击「自动检测」（或手动填入本地代理工具的混合端口，如 http://127.0.0.1:7890），点击「应用」后重连 RVPN。"
                             )
                             guideCard(
                                 step: "2",
-                                title: "自动分流，零手写规则",
-                                body: "命中浙大内网与外文学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 RVPN；其余全部流量自动转发给上游代理分流，实现校内网与其他本地代理工具无缝共存。"
+                                title: "自动分流 & 第三方 TUN 底层绕过",
+                                body: "命中浙大内网与外文学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 RVPN，其余流量交给上游代理分流。若已开启其他软件的 TUN 虚拟网卡，连接 RVPN 时会自动绑定物理网卡与真实 DHCP DNS 绕过劫持，无需在意启动顺序。"
                             )
                             guideCard(
                                 step: "3",
                                 title: "上游代理未开或中途退出也不断网",
-                                body: "内置智能中继会实时检测上游端口：若上游代理未运行或中途被关闭，非校网流量会毫秒级自动回退为直连并弹窗提醒；重新启动后自动无缝切回，无需重连 RVPN。如对方代理软件开启了「系统代理守卫」，建议先在对方设置里关闭以免互抢代理。"
+                                body: "内置智能中继会实时检测上游端口：若上游代理未运行或中途被关闭，非校网流量会毫秒级自动回退为直连，并通过系统通知与主界面状态提示；重新启动后自动无缝切回，无需重连 RVPN。如对方代理软件开启了「系统代理守卫」，建议先在对方设置里关闭以免互抢代理。"
                             )
                         case .tun:
                             guideCard(
                                 step: "1",
                                 title: "TUN 全局模式：终端 / SSH / 数据库零配置直通",
-                                body: "勾选主界面的「TUN 全局模式」连接后，校内网段路由会自动写入系统内核。无需任何环境变量或代理配置，终端 ssh / scp / ping、数据库客户端与开发工具均可直接访问校内 IP（连接时需一次管理员授权，断开自动清理）。"
+                                body: "开启主界面的「TUN 全局模式」连接后，校内网段路由会自动写入系统内核。无需任何环境变量或代理配置，终端 ssh / scp / ping、数据库客户端与开发工具均可直接访问校内 IP（连接时需一次管理员授权，断开自动清理；若其他软件也开启了 Fake-IP TUN，建议关闭其中一方改用「代理共存」）。"
                             )
                             guideCard(
                                 step: "2",
@@ -573,17 +576,17 @@ public struct GuideSheet: View {
                             guideCard(
                                 step: "1",
                                 title: "网页认证登录（ZJUWLAN / 宿舍网）",
-                                body: "将工作模式切换为「网页认证登录」，一般保持网络接口为「默认」点击「登录」即可；如果同时插着网线又连着 Wi-Fi，可点「刷新」指定要认证的网卡。海宁国际校区可在「设置 → 网页认证」中开启海宁校区选项。"
+                                body: "切换至「网页认证登录」模式，通常保持网络接口为「默认」点击「登录」即可；若同时插着网线和 Wi-Fi，可点「刷新」指定接口。离开校园网时会自动重置登录态，校外点击「登录」会自动切换至 RVPN。海宁国际校区可在「设置 → 网页认证」中开启海宁校区选项。"
                             )
                             guideCard(
                                 step: "2",
                                 title: "有线网 L2TP 首次配置",
-                                body: "浙大校园有线网使用无 IPsec 的 L2TP 协议。首次使用请点击主界面或顶部菜单「高级 → 创建 L2TP VPN」：软件会自动写入 /etc/ppp/options (l2tpnoipsec) 并生成 .mobileconfig 描述文件，在「系统设置 → 描述文件/设备管理」安装后即可一键连接。"
+                                body: "浙大校园有线网使用无 IPsec 的 L2TP 协议。首次使用请点击主界面「创建 VPN」（或顶部菜单「高级 → 创建 L2TP VPN...」）：软件会自动写入 /etc/ppp/options (l2tpnoipsec) 并生成 .mobileconfig 描述文件，在「系统设置 → 通用 → 设备管理」安装后即可一键连接。"
                             )
                             guideCard(
                                 step: "3",
-                                title: "静态路由（L2TP 校网直连加速）",
-                                body: "在校园有线网下点击「设置静态路由」可一键添加 11 条浙大校网静态路由，提升校内 RDP / NHD 访问速度。"
+                                title: "静态路由 & USB-C 扩展坞兼容修复",
+                                body: "在校园有线网下点击主界面「设置路由」/「删除路由」可一键管理 11 条浙大校网静态路由，提升校内 RDP / NHD 访问速度。若部分 USB-C 扩展坞出现 L2TP 连上后网页打不开的情况，软件会自动检测并提示一键修复。"
                             )
                         }
                     }
@@ -598,11 +601,7 @@ public struct GuideSheet: View {
 
             HStack {
                 Button {
-                    dismiss()
-                    // Defer to next runloop turn so macOS SwiftUI finishes dismissing Guide before presenting Settings
-                    DispatchQueue.main.async {
-                        appState.presentSettings()
-                    }
+                    appState.presentSettings()
                 } label: {
                     Label("前往设置", systemImage: "gearshape")
                 }
@@ -626,6 +625,7 @@ public struct GuideSheet: View {
             minWidth: 560, idealWidth: 580, maxWidth: 720,
             minHeight: 480, idealHeight: 540, maxHeight: 760
         )
+        .onExitCommand { dismiss() }
     }
 
     private func guideCard(step: String, title: String, body: String) -> some View {

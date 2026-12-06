@@ -108,13 +108,13 @@ public enum ShellRunner {
 
                 readGroup.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
-                    state.setOut(outPipe.fileHandleForReading.readDataToEndOfFile())
+                    state.setOut((try? outPipe.fileHandleForReading.readToEnd()) ?? Data())
                     readGroup.leave()
                 }
 
                 readGroup.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
-                    state.setErr(errPipe.fileHandleForReading.readDataToEndOfFile())
+                    state.setErr((try? errPipe.fileHandleForReading.readToEnd()) ?? Data())
                     readGroup.leave()
                 }
 
@@ -333,6 +333,11 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             proc.terminationHandler = { [weak self] finishedProc in
                 errPipe.fileHandleForReading.readabilityHandler = nil
+                if let remainingErr = try? errPipe.fileHandleForReading.readToEnd(),
+                   !remainingErr.isEmpty,
+                   let text = String(data: remainingErr, encoding: .utf8) {
+                    startGate.appendErr(text)
+                }
 
                 // If host process exited BEFORE runner.sh wrote started.flag, user cancelled auth or launch failed.
                 // Resume continuation BEFORE checking `self` so early deallocation can never leak the continuation.
@@ -475,7 +480,7 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
                     logReadOffset = 0
                 }
                 try fh.seek(toOffset: logReadOffset)
-                let newData = fh.readDataToEndOfFile()
+                let newData = (try? fh.readToEnd()) ?? Data()
                 if !newData.isEmpty {
                     logReadOffset += UInt64(newData.count)
                 }
@@ -496,7 +501,8 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
             }
         }
         if let outputChunk {
-            onOutputData?(outputChunk)
+            let cb = lock.withLock { onOutputData }
+            cb?(outputChunk)
         }
     }
 

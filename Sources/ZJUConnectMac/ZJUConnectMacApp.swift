@@ -19,7 +19,7 @@ enum ZJUConnectMacLauncher {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private static let reopenNotification = Notification.Name("com.zjuconnect.mac.reopen")
 
     let appState = AppState()
@@ -80,6 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         appState.onRequestLogDrawerChange = { [weak self] open in
             self?.animateLogDrawer(open: open)
+        }
+        appState.onRequireVisibleWindow = { [weak self] in
+            self?.showMainWindow()
         }
         appState.startIfNeeded()
 
@@ -158,10 +161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.standardWindowButton(.zoomButton)?.isEnabled = false
 
         if expanded {
-            let currentH = window.contentRect(forFrameRect: window.frame).size.height
-            let minW = max(expandedMinSize.width, leftColumnWidth(forContentHeight: currentH) + 1 + minLogDrawerWidth)
             window.contentResizeIncrements = NSSize(width: 1, height: 1)
-            window.contentMinSize = NSSize(width: minW, height: expandedMinSize.height)
+            window.contentMinSize = expandedMinSize
             window.contentMaxSize = expandedMaxSize
         } else {
             window.contentMinSize = compactMinSize
@@ -383,7 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         helpMenu.addItem(makeMenuItem("网络诊断", action: #selector(menuOpenDiagnosis)))
         helpMenu.addItem(makeMenuItem("清除系统代理", action: #selector(menuClearSystemProxy)))
         helpMenu.addItem(.separator())
-        helpMenu.addItem(makeMenuItem("关于本软件", action: #selector(menuOpenAbout)))
+        helpMenu.addItem(makeMenuItem("关于 ZJU Connect for Mac", action: #selector(menuOpenAbout)))
         helpMenuItem.submenu = helpMenu
         mainMenu.addItem(helpMenuItem)
 
@@ -405,7 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return item
     }
 
-    // MARK: - Menu Bar Status Item (Wider 7-State Cat-Eared Shield Template Icons)
+    // MARK: - Menu Bar Status Item (7-State Eagle-Winged Shield Template Icons)
 
     private func setupStatusBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -539,10 +540,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appState.exportLogs()
     }
 
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(menuCreateL2tp):
+            return !appState.isL2tpConnected && !appState.isBusy
+        case #selector(menuSetStaticRoutes), #selector(menuDeleteStaticRoutes):
+            return !appState.isBusy
+        case #selector(menuClearSystemProxy):
+            return !appState.isBusy && !appState.isUpdatingProxy
+        case #selector(menuCopyTerminalProxy):
+            return appState.mode == .rvpn
+        case #selector(menuTogglePrimary):
+            return !appState.isBusy
+        case #selector(menuToggleProxy):
+            return !appState.isUpdatingProxy
+        default:
+            return true
+        }
+    }
+
     @objc private func menuCreateL2tp() {
         guard !appState.isL2tpConnected && !appState.isBusy else { return }
-        showMainWindow()
-        appState.showCreateL2tpConfirm = true
+        appState.presentAlertAfterDismissingSheets { $0.showCreateL2tpConfirm = true }
     }
 
     @objc private func menuSetStaticRoutes() {
@@ -553,13 +572,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func menuDeleteStaticRoutes() {
         guard !appState.isBusy else { return }
-        showMainWindow()
-        appState.showDeleteRouteConfirm = true
+        appState.presentAlertAfterDismissingSheets { $0.showDeleteRouteConfirm = true }
     }
 
     @objc private func menuClearSystemProxy() {
-        showMainWindow()
-        appState.showClearProxyConfirm = true
+        guard !appState.isBusy && !appState.isUpdatingProxy else { return }
+        appState.presentAlertAfterDismissingSheets { $0.showClearProxyConfirm = true }
     }
 
     @objc private func menuTogglePrimary() {

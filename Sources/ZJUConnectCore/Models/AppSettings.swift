@@ -228,7 +228,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let parts = ip.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return false }
         for part in parts {
-            guard !part.isEmpty, let num = Int(part), num >= 0, num <= 255 else {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let num = Int(part), num >= 0, num <= 255 else {
                 return false
             }
             if part.count > 1 && part.hasPrefix("0") {

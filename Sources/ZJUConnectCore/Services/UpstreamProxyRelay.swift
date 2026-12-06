@@ -133,11 +133,14 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
         // Initial reachability probe
         let reachable = await Self.probeTCP(host: upstreamHost, port: upstreamPort, timeoutMs: 250)
         let initialState: UpstreamRelayState = reachable ? .upstreamActive : .directFallback
-        lock.withLock {
+        let shouldMonitor: Bool = lock.withLock {
+            guard !isStopped else { return false }
             self._state = initialState
+            return true
         }
-
-        startHealthMonitor()
+        if shouldMonitor {
+            startHealthMonitor()
+        }
         return initialState
     }
 
@@ -633,9 +636,17 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
                 port = 443
             }
 
-            var path = url.path.isEmpty ? "/" : url.path
-            if let query = url.query, !query.isEmpty {
-                path += "?\(query)"
+            var path = "/"
+            if let comps = URLComponents(string: target) {
+                path = comps.percentEncodedPath.isEmpty ? "/" : comps.percentEncodedPath
+                if let query = comps.percentEncodedQuery, !query.isEmpty {
+                    path += "?\(query)"
+                }
+            } else {
+                path = url.path.isEmpty ? "/" : url.path
+                if let query = url.query, !query.isEmpty {
+                    path += "?\(query)"
+                }
             }
             originTarget = path
         } else {
@@ -689,11 +700,15 @@ public final class UpstreamProxyRelay: @unchecked Sendable {
         // Handle IPv6 bracketed notation [::1]:443
         if trimmed.hasPrefix("["), let closeBracket = trimmed.firstIndex(of: "]") {
             let host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeBracket])
+            guard !host.isEmpty else { return nil }
             let afterBracket = trimmed[trimmed.index(after: closeBracket)...]
+            if afterBracket.isEmpty {
+                return (host, defaultPort)
+            }
             if afterBracket.hasPrefix(":"), let portNum = UInt16(afterBracket.dropFirst()), portNum > 0 {
                 return (host, portNum)
             }
-            return (host, defaultPort)
+            return nil
         }
 
         if let colon = trimmed.lastIndex(of: ":") {

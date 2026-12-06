@@ -205,10 +205,12 @@ public final class StreamEventParser: @unchecked Sendable {
         let detected = Self.detectSignals(in: decoded, combinedWindow: searchWindow, tunMode: tunMode)
         events.append(contentsOf: detected)
 
-        // Clear recentTail after matching interactive prompt so it won't double-fire on the next chunk
+        // Clear recentTail after matching interactive prompts or terminal/ready signals
+        // so stale words inside the 120-char tail can never double-fire on subsequent chunks.
         if detected.contains(where: {
             switch $0 {
-            case .smsCodeRequired, .graphCheckCodeRequired, .randCodeRequired:
+            case .smsCodeRequired, .graphCheckCodeRequired, .randCodeRequired,
+                 .ready, .loginFailed, .accessDenied:
                 return true
             default:
                 return false
@@ -249,29 +251,26 @@ public final class StreamEventParser: @unchecked Sendable {
     public static func detectSignals(in currentChunk: String, combinedWindow: String, tunMode: Bool) -> [ZjuConnectEvent] {
         var events: [ZjuConnectEvent] = []
 
-        if currentChunk.contains("VPN client started")
-            || currentChunk.contains("HTTP server listening on")
-            || currentChunk.contains("SOCKS5 server listening on")
-            || combinedWindow.contains("VPN client started")
+        let isReady = combinedWindow.contains("VPN client started")
             || combinedWindow.contains("HTTP server listening on")
-            || combinedWindow.contains("SOCKS5 server listening on") {
+            || combinedWindow.contains("SOCKS5 server listening on")
+        if isReady {
             events.append(.ready)
         }
 
-        if currentChunk.contains("Login FAILED")
-            || currentChunk.contains("too many login failures")
-            || combinedWindow.contains("Login FAILED")
-            || combinedWindow.contains("too many login failures") {
-            events.append(.loginFailed)
-        }
+        // If `.ready` appeared in this chunk, ignore any older pre-ready login/permission warning
+        // still sitting inside the rolling tail window.
+        if !isReady {
+            if combinedWindow.contains("Login FAILED")
+                || combinedWindow.contains("too many login failures") {
+                events.append(.loginFailed)
+            }
 
-        if currentChunk.contains("Access is denied.")
-            || combinedWindow.contains("Access is denied.")
-            || (tunMode && (currentChunk.localizedCaseInsensitiveContains("operation not permitted")
-                            || currentChunk.localizedCaseInsensitiveContains("permission denied")
-                            || combinedWindow.localizedCaseInsensitiveContains("operation not permitted")
-                            || combinedWindow.localizedCaseInsensitiveContains("permission denied"))) {
-            events.append(.accessDenied)
+            if combinedWindow.contains("Access is denied.")
+                || (tunMode && (combinedWindow.localizedCaseInsensitiveContains("operation not permitted")
+                                || combinedWindow.localizedCaseInsensitiveContains("permission denied"))) {
+                events.append(.accessDenied)
+            }
         }
 
         if combinedWindow.contains("Please enter the SMS verification code:") {
@@ -367,27 +366,51 @@ public final class ZjuConnectController: @unchecked Sendable {
             process.standardOutput = outPipe
             process.standardError = errPipe
 
-            outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
-                guard !data.isEmpty else {
-                    handle.readabilityHandler = nil
-                    return
+            final class PipeGuard: @unchecked Sendable {
+                private let lock = NSLock()
+                private var closed = false
+
+                func withOpenPipe(_ body: () -> Void) {
+                    lock.withLock {
+                        guard !closed else { return }
+                        body()
+                    }
                 }
-                guard let controller = self else { return }
-                controller.ioQueue.async {
-                    controller.handleStreamData(data, isStdErr: false)
+
+                func closeAndDrain<T>(_ body: () -> T) -> T {
+                    lock.withLock {
+                        closed = true
+                        return body()
+                    }
+                }
+            }
+            let pipeGuard = PipeGuard()
+
+            outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                pipeGuard.withOpenPipe {
+                    let data = handle.availableData
+                    guard !data.isEmpty else {
+                        handle.readabilityHandler = nil
+                        return
+                    }
+                    guard let controller = self else { return }
+                    controller.ioQueue.async {
+                        controller.handleStreamData(data, isStdErr: false)
+                    }
                 }
             }
 
             errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
-                guard !data.isEmpty else {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                guard let controller = self else { return }
-                controller.ioQueue.async {
-                    controller.handleStreamData(data, isStdErr: true)
+                pipeGuard.withOpenPipe {
+                    let data = handle.availableData
+                    guard !data.isEmpty else {
+                        handle.readabilityHandler = nil
+                        return
+                    }
+                    guard let controller = self else { return }
+                    controller.ioQueue.async {
+                        controller.handleStreamData(data, isStdErr: true)
+                    }
                 }
             }
 
@@ -396,25 +419,30 @@ public final class ZjuConnectController: @unchecked Sendable {
                 errPipe.fileHandleForReading.readabilityHandler = nil
                 let status = proc.terminationStatus
                 guard let controller = self else {
-                    try? outPipe.fileHandleForReading.close()
-                    try? errPipe.fileHandleForReading.close()
-                    try? inPipe.fileHandleForWriting.close()
+                    pipeGuard.closeAndDrain {
+                        try? outPipe.fileHandleForReading.close()
+                        try? errPipe.fileHandleForReading.close()
+                        try? inPipe.fileHandleForWriting.close()
+                    }
                     return
                 }
                 controller.ioQueue.async {
                     // Drain any final buffered pipe bytes (e.g. "Login FAILED" printed right before exit)
                     // strictly AFTER any queued readabilityHandler chunks, then close FDs cleanly.
-                    let tailOut = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let (tailOut, tailErr) = pipeGuard.closeAndDrain { () -> (Data, Data) in
+                        let o = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        let e = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        try? outPipe.fileHandleForReading.close()
+                        try? errPipe.fileHandleForReading.close()
+                        try? inPipe.fileHandleForWriting.close()
+                        return (o, e)
+                    }
                     if !tailOut.isEmpty {
                         controller.handleStreamData(tailOut, isStdErr: false)
                     }
-                    let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
                     if !tailErr.isEmpty {
                         controller.handleStreamData(tailErr, isStdErr: true)
                     }
-                    try? outPipe.fileHandleForReading.close()
-                    try? errPipe.fileHandleForReading.close()
-                    try? inPipe.fileHandleForWriting.close()
                     controller.lock.withLock {
                         if controller.standardProcess === proc {
                             controller.standardProcess = nil

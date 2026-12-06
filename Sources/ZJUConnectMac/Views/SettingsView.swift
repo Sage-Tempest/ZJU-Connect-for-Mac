@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import ZJUConnectCore
 
 private enum SettingsCategory: String, CaseIterable, Identifiable {
@@ -6,7 +7,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     case rvpn = "RVPN"
     case proxyCoexistence = "代理共存"
     case webLogin = "网页认证"
-    case l2tp = "有线 L2TP"
+    case l2tp = "有线网 L2TP"
 
     var id: String { rawValue }
 
@@ -23,13 +24,26 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
 
 @MainActor
 private final class SettingsDraftModel: ObservableObject {
-    @Published var draft: AppSettings
-    @Published var draftPassword: String
+    @Published var draft: AppSettings {
+        didSet {
+            if isApplied && draft != oldValue {
+                isApplied = false
+            }
+        }
+    }
+    @Published var draftPassword: String {
+        didSet {
+            if isApplied && draftPassword != oldValue {
+                isApplied = false
+            }
+        }
+    }
     @Published var showPassword = false
     @Published var selectedCategory: SettingsCategory = .common
     @Published var movingForward = true
     @Published var showPortForwarding = false
     @Published var validationMessage: String?
+    @Published var advisoryMessage: String?
     @Published var isApplied = false
 
     init(settings: AppSettings, password: String) {
@@ -151,10 +165,18 @@ public struct SettingsView: View {
                                 .lineLimit(2)
                                 .transition(.opacity)
                         } else if model.isApplied {
-                            Label("设置已保存", systemImage: "checkmark.circle.fill")
-                                .font(AppTypography.captionMedium)
-                                .foregroundStyle(AppDesign.successGreen)
-                                .transition(.opacity)
+                            HStack(spacing: 6) {
+                                Label("设置已保存", systemImage: "checkmark.circle.fill")
+                                    .font(AppTypography.captionMedium)
+                                    .foregroundStyle(AppDesign.successGreen)
+                                if let advisory = model.advisoryMessage {
+                                    Text("· \(advisory)")
+                                        .font(AppTypography.caption)
+                                        .foregroundStyle(AppDesign.warningAmber)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .transition(.opacity)
                         }
                     }
                     .animation(AppMotion.quickFeedback, value: model.validationMessage)
@@ -175,7 +197,7 @@ public struct SettingsView: View {
                     } label: {
                         Text("应用")
                     }
-                    .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                    .liquidGlassProminentButton()
                     .keyboardShortcut(.defaultAction)
                 }
             }
@@ -608,7 +630,18 @@ public struct SettingsView: View {
     // MARK: - Validation & Save
 
     private func applySettings() {
+        // Flush any uncommitted numeric TextField edits on macOS before reading `model.draft`.
+        NSApp.keyWindow?.makeFirstResponder(nil)
         model.validationMessage = nil
+        model.advisoryMessage = nil
+
+        let trimmedServer = model.draft.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedServer.isEmpty else {
+            withAnimation(AppMotion.tabSwitch) { model.select(.rvpn) }
+            model.validationMessage = "RVPN 服务器地址不能为空"
+            return
+        }
+        model.draft.serverAddress = trimmedServer
 
         if model.draft.serverPort < 1 || model.draft.serverPort > 65535
             || model.draft.socks5Port < 1 || model.draft.socks5Port > 65535
@@ -648,6 +681,27 @@ public struct SettingsView: View {
             return
         }
 
+        if model.draft.enableCustomUrl {
+            let custom = model.draft.customUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: custom),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https"),
+                  let host = url.host, !host.isEmpty else {
+                withAnimation(AppMotion.tabSwitch) { model.select(.webLogin) }
+                model.validationMessage = "自定义认证门户地址无效，请填写 http:// 或 https:// 开头的网址"
+                return
+            }
+            model.draft.customUrl = custom
+        }
+
+        let trimmedL2tpName = model.draft.l2tpName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedL2tpName.isEmpty else {
+            withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
+            model.validationMessage = "L2TP VPN 名称不能为空"
+            return
+        }
+        model.draft.l2tpName = trimmedL2tpName
+
         let checkIp = model.draft.l2tpCheckIp.trimmingCharacters(in: .whitespacesAndNewlines)
         if model.draft.l2tpAutoReconnect {
             if checkIp.isEmpty {
@@ -667,15 +721,15 @@ public struct SettingsView: View {
         }
         model.draft.l2tpCheckIp = checkIp.isEmpty ? "223.5.5.5" : checkIp
 
-        if model.draft.l2tpCheckTime < 1 || model.draft.l2tpCheckTime > 86400 {
+        if model.draft.l2tpCheckTime < 5 || model.draft.l2tpCheckTime > 86400 {
             withAnimation(AppMotion.tabSwitch) { model.select(.l2tp) }
-            model.validationMessage = "检测时间间隔必须在 1 - 86400 秒之间"
+            model.validationMessage = "检测时间间隔必须在 5 - 86400 秒之间"
             return
         }
 
-        let lettersOnly = model.draft.l2tpName.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+        let lettersOnly = trimmedL2tpName.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
         if !lettersOnly {
-            model.validationMessage = "提示：建议 L2TP VPN 名称仅使用英文字母或数字以避免系统调用异常"
+            model.advisoryMessage = "建议 L2TP 名称仅使用英文字母或数字"
         }
 
         appState.saveSettings(model.draft, newPassword: model.draftPassword)
@@ -749,7 +803,7 @@ public struct PortForwardingSheet: View {
                     } label: {
                         Text("确定")
                     }
-                    .liquidGlassProminentButton(tint: AppDesign.accentBlue)
+                    .liquidGlassProminentButton()
                     .keyboardShortcut(.defaultAction)
                 }
             }

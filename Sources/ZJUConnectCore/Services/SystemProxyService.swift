@@ -548,6 +548,11 @@ public enum SystemProxyService {
                     arguments: ["-setproxybypassdomains", svc.serviceName] + bypassArgs
                 )
             }
+            let restoredNames = Set(snapshot.services.map(\.serviceName))
+            let currentActive = await activeNetworkServices()
+            for extraService in currentActive where !restoredNames.contains(extraService) {
+                await clearProxy(forService: extraService)
+            }
             let summary = snapshot.primarySummary
             clearSavedSnapshot()
             return (summary, nil)
@@ -570,14 +575,19 @@ public enum SystemProxyService {
         let httpHost = proxies[kSCPropNetProxiesHTTPProxy as String] as? String ?? ""
         let httpPort = proxies[kSCPropNetProxiesHTTPPort as String] as? Int ?? 0
 
+        let httpsOn = (proxies[kSCPropNetProxiesHTTPSEnable as String] as? Int ?? 0) == 1
+        let httpsHost = proxies[kSCPropNetProxiesHTTPSProxy as String] as? String ?? ""
+        let httpsPort = proxies[kSCPropNetProxiesHTTPSPort as String] as? Int ?? 0
+
         let socksOn = (proxies[kSCPropNetProxiesSOCKSEnable as String] as? Int ?? 0) == 1
         let socksHost = proxies[kSCPropNetProxiesSOCKSProxy as String] as? String ?? ""
         let socksPort = proxies[kSCPropNetProxiesSOCKSPort as String] as? Int ?? 0
 
         let pointingToOwnHTTP = httpOn && isLocalhost(httpHost) && httpPort == ownHTTPPort
+        let pointingToOwnHTTPS = httpsOn && isLocalhost(httpsHost) && httpsPort == ownHTTPPort
         let pointingToOwnSocks = socksOn && isLocalhost(socksHost) && socksPort == ownSocksPort
 
-        guard pointingToOwnHTTP || pointingToOwnSocks else { return nil }
+        guard pointingToOwnHTTP || pointingToOwnHTTPS || pointingToOwnSocks else { return nil }
         let outcome = await restoreOrClearSystemProxy(restorePrevious: restorePrevious)
         if let restored = outcome.restored {
             return restored
@@ -642,6 +652,22 @@ public enum SystemProxyService {
                 let bypassArgs = svc.bypassDomains.isEmpty ? ["Empty"] : svc.bypassDomains
                 runNetworksetupSync(["-setproxybypassdomains", svc.serviceName] + bypassArgs)
             }
+            let restoredNames = Set(snapshot.services.map(\.serviceName))
+            let listProc = Process()
+            listProc.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+            listProc.arguments = ["-listallnetworkservices"]
+            let pipe = Pipe()
+            listProc.standardOutput = pipe
+            listProc.standardError = FileHandle.nullDevice
+            if (try? listProc.run()) != nil {
+                let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
+                listProc.waitUntilExit()
+                for extraService in parseNetworkServices(String(data: data, encoding: .utf8) ?? "") where !restoredNames.contains(extraService) {
+                    for flag in ["-setwebproxystate", "-setsecurewebproxystate", "-setsocksfirewallproxystate", "-setautoproxystate"] {
+                        runNetworksetupSync([flag, extraService, "off"])
+                    }
+                }
+            }
             clearSavedSnapshot()
             return
         }
@@ -658,7 +684,7 @@ public enum SystemProxyService {
         listProc.standardOutput = pipe
         listProc.standardError = FileHandle.nullDevice
         guard (try? listProc.run()) != nil else { return }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
         listProc.waitUntilExit()
 
         let services = parseNetworkServices(String(data: data, encoding: .utf8) ?? "")

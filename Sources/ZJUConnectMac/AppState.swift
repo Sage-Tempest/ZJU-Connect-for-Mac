@@ -115,6 +115,7 @@ public final class AppState: ObservableObject {
 
     public var onStatusChanged: (() -> Void)?
     public var onRequestLogDrawerChange: ((Bool) -> Void)?
+    public var onRequireVisibleWindow: (() -> Void)?
 
     public func toggleLogDrawer() {
         setLogDrawer(!showLogDrawer)
@@ -340,11 +341,11 @@ public final class AppState: ObservableObject {
             return
         }
         guard !settings.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            showError("用户名不能为空，请先在「设置 -> 通用」中填写网络账号")
+            showError("网络账号不能为空，请先在「设置 → 通用」中填写网络账号")
             return
         }
         guard !password.isEmpty else {
-            showError("密码不能为空，请先在「设置 -> 通用」中填写网络密码")
+            showError("密码不能为空，请先在「设置 → 通用」中填写网络密码")
             return
         }
         guard let binaryURL = BinaryLocator.locateBinary(named: "zju-connect") else {
@@ -606,10 +607,13 @@ public final class AppState: ObservableObject {
         case .accessDenied:
             isRvpnAccessDenied = true
         case .smsCodeRequired:
+            onRequireVisibleWindow?()
             pendingChallenge = .sms()
         case .graphCheckCodeRequired:
+            onRequireVisibleWindow?()
             loadCaptchaImage(forGraphClick: true)
         case .randCodeRequired:
+            onRequireVisibleWindow?()
             loadCaptchaImage(forGraphClick: false)
         case .finished:
             handleRvpnFinished(sessionID: sessionID)
@@ -738,7 +742,7 @@ public final class AppState: ObservableObject {
         }
 
         if askOverwrite && SystemProxyService.isSystemProxyEnabled() {
-            showProxyOverwriteConfirm = true
+            presentAlertAfterDismissingSheets { $0.showProxyOverwriteConfirm = true }
             return
         }
         await applySystemProxyNow()
@@ -749,7 +753,11 @@ public final class AppState: ObservableObject {
         let httpPort = activeRvpnHttpPort
         let socksPort = activeRvpnSocks5Port
         isUpdatingProxy = true
-        defer { isUpdatingProxy = false }
+        onStatusChanged?()
+        defer {
+            isUpdatingProxy = false
+            onStatusChanged?()
+        }
 
         if settings.restorePreviousProxy {
             if let snapshot = await SystemProxyService.backupCurrentProxyIfNeeded(
@@ -811,7 +819,11 @@ public final class AppState: ObservableObject {
         }
 
         isUpdatingProxy = true
-        defer { isUpdatingProxy = false }
+        onStatusChanged?()
+        defer {
+            isUpdatingProxy = false
+            onStatusChanged?()
+        }
 
         stopSystemProxyGuard()
 
@@ -863,6 +875,7 @@ public final class AppState: ObservableObject {
                         self.onStatusChanged?()
                         self.logManager.append("警告：检测到其他代理软件（如其「系统代理守卫」功能）正在反复抢占系统代理，已暂停自动守护并释放代理接管状态。请关闭对方的系统代理守卫后重新开启「接管系统代理」。")
                         if self.pendingChallenge == nil {
+                            self.onRequireVisibleWindow?()
                             self.activeAlert = AlertMessage(
                                 title: "检测到系统代理被反复抢占",
                                 message: "其他代理软件正在持续覆盖 macOS 系统代理。\n已自动暂停守护以免互相冲突；建议在对方软件设置中关闭「系统代理守卫」，再重新开启「接管系统代理」。"
@@ -948,11 +961,11 @@ public final class AppState: ObservableObject {
         }
 
         guard !settings.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            showError("用户名不能为空，请先在「设置 -> 通用」中填写网络账号")
+            showError("网络账号不能为空，请先在「设置 → 通用」中填写网络账号")
             return
         }
         guard !password.isEmpty else {
-            showError("密码不能为空，请先在「设置 -> 通用」中填写网络密码")
+            showError("密码不能为空，请先在「设置 → 通用」中填写网络密码")
             return
         }
         guard let binaryURL = BinaryLocator.locateBinary(named: "weblogin") else {
@@ -1172,11 +1185,11 @@ public final class AppState: ObservableObject {
             return
         }
         guard !settings.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            showError("用户名不能为空，请先在「设置 -> 通用」中填写网络账号")
+            showError("网络账号不能为空，请先在「设置 → 通用」中填写网络账号")
             return
         }
         guard !password.isEmpty else {
-            showError("密码不能为空，请先在「设置 -> 通用」中填写网络密码")
+            showError("密码不能为空，请先在「设置 → 通用」中填写网络密码")
             return
         }
 
@@ -1337,6 +1350,7 @@ public final class AppState: ObservableObject {
         networkDetectGeneration &+= 1
         lastDetectResult = detect
         hasCompletedInitialDetect = true
+        reconcileSessionStates(with: detect)
         isBusy = false
         onStatusChanged?()
 
@@ -1347,7 +1361,7 @@ public final class AppState: ObservableObject {
 
         pendingStaticRouteGateway = detect.zjuLanGateway
         pendingStaticRouteService = detect.zjuLanServiceName
-        showSetStaticRoutesConfirm = true
+        presentAlertAfterDismissingSheets { $0.showSetStaticRoutesConfirm = true }
     }
 
     public func confirmSetStaticRoutes() async {
@@ -1407,7 +1421,7 @@ public final class AppState: ObservableObject {
             await MainActor.run {
                 guard let self, self.isL2tpConnected else { return }
                 self.logManager.append("检测到当前有线网卡的 RX 硬件校验和卸载导致 L2TP 下 TCP 丢包（ICMP 正常但网页打不开），可临时关闭以修复。")
-                self.showL2tpRxChecksumFixConfirm = true
+                self.presentAlertAfterDismissingSheets { $0.showL2tpRxChecksumFixConfirm = true }
             }
         }
     }
@@ -1445,43 +1459,60 @@ public final class AppState: ObservableObject {
         dismissedUpdateTag = availableUpdate?.tagName
     }
 
-    public func presentUpdateSheet(_ release: ReleaseInfo) {
-        let hadOtherSheet = showSettings || showDiagnosis || showGuide || showAbout
+    @discardableResult
+    private func dismissAuxiliarySheets() -> Bool {
+        let hadOther = showSettings || showDiagnosis || showGuide || showAbout || presentedUpdateRelease != nil
         showSettings = false
         showDiagnosis = false
         showGuide = false
         showAbout = false
-        if hadOtherSheet {
+        presentedUpdateRelease = nil
+        return hadOther
+    }
+
+    private func presentAuxiliarySheet(_ open: @escaping @MainActor (AppState) -> Void) {
+        guard pendingChallenge == nil else {
+            onRequireVisibleWindow?()
+            return
+        }
+        onRequireVisibleWindow?()
+        if dismissAuxiliarySheets() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
-                self?.presentedUpdateRelease = release
+                guard let self, self.pendingChallenge == nil else { return }
+                open(self)
             }
         } else {
-            presentedUpdateRelease = release
+            open(self)
         }
     }
 
+    public func presentAlertAfterDismissingSheets(_ trigger: @escaping @MainActor (AppState) -> Void) {
+        onRequireVisibleWindow?()
+        guard pendingChallenge == nil else { return }
+        if dismissAuxiliarySheets() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                guard let self, self.pendingChallenge == nil else { return }
+                trigger(self)
+            }
+        } else {
+            trigger(self)
+        }
+    }
+
+    public func presentUpdateSheet(_ release: ReleaseInfo) {
+        presentAuxiliarySheet { $0.presentedUpdateRelease = release }
+    }
+
     public func presentSettings() {
-        showDiagnosis = false
-        showGuide = false
-        showAbout = false
-        presentedUpdateRelease = nil
-        showSettings = true
+        presentAuxiliarySheet { $0.showSettings = true }
     }
 
     public func presentGuide() {
-        showSettings = false
-        showDiagnosis = false
-        showAbout = false
-        presentedUpdateRelease = nil
-        showGuide = true
+        presentAuxiliarySheet { $0.showGuide = true }
     }
 
     public func presentAbout() {
-        showSettings = false
-        showDiagnosis = false
-        showGuide = false
-        presentedUpdateRelease = nil
-        showAbout = true
+        presentAuxiliarySheet { $0.showAbout = true }
     }
 
     public func handleSystemDidWake() {
@@ -1568,17 +1599,16 @@ public final class AppState: ObservableObject {
     }
 
     public func runNetworkDiagnosis() async {
-        showSettings = false
-        showGuide = false
-        showAbout = false
-        presentedUpdateRelease = nil
-        showDiagnosis = true
+        if !showDiagnosis {
+            presentAuxiliarySheet { $0.showDiagnosis = true }
+        }
         guard !isRunningDiagnosis else { return }
         isRunningDiagnosis = true
         let result = await NetworkDetectorService.detect()
         networkDetectGeneration &+= 1
         lastDetectResult = result
         hasCompletedInitialDetect = true
+        reconcileSessionStates(with: result)
         logManager.append(result.formattedLogLine, showTimestamp: false)
         isRunningDiagnosis = false
     }
@@ -1628,7 +1658,9 @@ public final class AppState: ObservableObject {
     // MARK: - Helpers
 
     private func showError(_ message: String) {
-        activeAlert = AlertMessage(title: "错误", message: message, isError: true)
+        presentAlertAfterDismissingSheets {
+            $0.activeAlert = AlertMessage(title: "错误", message: message, isError: true)
+        }
     }
 
     private func requestNotificationPermissionIfBundled() {

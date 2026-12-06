@@ -58,6 +58,10 @@ public final class LogManager: ObservableObject {
         entries.map(\.text).joined(separator: "\n")
     }
 
+    private static let passwordRedactionRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?:(?<=^)|(?<=\s))(--password|-passwd|-p)(?:=|\s+)('[^']*'|"[^"]*"|\S+)"#
+    )
+
     /// Redacts macOS user home directory names and accidental CLI password arguments before storing/exporting logs.
     public static func sanitize(_ line: String) -> String {
         var result = line
@@ -65,7 +69,7 @@ public final class LogManager: ObservableObject {
         if !homePath.isEmpty && result.contains(homePath) {
             result = result.replacingOccurrences(of: homePath, with: "~")
         }
-        if let regex = try? NSRegularExpression(pattern: #"(--password|-passwd|-p)\s+('[^']*'|"[^"]*"|\S+)"#) {
+        if let regex = passwordRedactionRegex {
             let range = NSRange(result.startIndex..., in: result)
             result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "$1 [REDACTED]")
         }
@@ -116,6 +120,9 @@ public final class LogManager: ObservableObject {
 
     public func export(to destinationURL: URL) throws {
         try? fileHandle?.synchronize()
+        if destinationURL.standardizedFileURL == logFileURL.standardizedFileURL {
+            return
+        }
         if FileManager.default.fileExists(atPath: destinationURL.path) {
             try FileManager.default.removeItem(at: destinationURL)
         }
@@ -200,7 +207,8 @@ public final class LogManager: ObservableObject {
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let baseName = "log_\(formatter.string(from: Date()))"
         var candidate = directory.appendingPathComponent("\(baseName).log")
-        if let previous, candidate.standardizedFileURL == previous.standardizedFileURL {
+        if (previous != nil && candidate.standardizedFileURL == previous!.standardizedFileURL)
+            || FileManager.default.fileExists(atPath: candidate.path) {
             candidate = directory.appendingPathComponent("\(baseName)_\(UUID().uuidString.prefix(4)).log")
         }
         return candidate

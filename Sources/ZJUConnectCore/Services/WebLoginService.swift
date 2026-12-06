@@ -79,7 +79,7 @@ public enum WebLoginService {
         let isTimeout = text.contains("ReadTimeout")
             || text.contains("ConnectTimeout")
             || text.localizedCaseInsensitiveContains("timed out")
-            || exitCode == -1
+            || exitCode == -2
         if isTimeout {
             return WebLoginResult(
                 success: false,
@@ -103,7 +103,7 @@ public enum WebLoginService {
             } else if isInternetAvailable && !isZjuWlan {
                 message = "当前网络已联网，无需网页认证登录。"
             } else {
-                message = "无法连接认证门户，请确认已连入 ZJUWLAN，或先关闭其他代理的 TUN 模式。"
+                message = "无法连接认证门户，请确认已连入 ZJUWLAN，或暂时关闭其他软件的 TUN 虚拟网卡模式。"
             }
             return WebLoginResult(success: false, rawOutput: text, friendlyMessage: message)
         }
