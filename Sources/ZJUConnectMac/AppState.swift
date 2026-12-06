@@ -58,6 +58,7 @@ public final class AppState: ObservableObject {
     @Published public var interfaces: [NetworkInterfaceItem] = []
     @Published public var selectedInterfaceID: String = "默认"
     @Published public var lastDetectResult = NetworkDetectResult()
+    @Published public var hasCompletedNetworkDetect = false
 
     @Published public var showSettings = false
     @Published public var showDiagnosis = false
@@ -97,7 +98,6 @@ public final class AppState: ObservableObject {
     private var rvpnReconnectTask: Task<Void, Never>?
     private var systemProxyGuardTask: Task<Void, Never>?
     private var proxyGuardRecoveryTimestamps: [Date] = []
-    private var pendingInitialFallbackNoticeAddr: String?
 
     private var l2tpMonitorTask: Task<Void, Never>?
     private var isL2tpReconnecting = false
@@ -275,6 +275,7 @@ public final class AppState: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.lastDetectResult = detectResult
+                self.hasCompletedNetworkDetect = true
                 self.logManager.append(detectResult.formattedLogLine, showTimestamp: false)
             }
         }
@@ -347,7 +348,6 @@ public final class AppState: ObservableObject {
 
         rvpnReconnectTask?.cancel()
         rvpnReconnectTask = nil
-        pendingInitialFallbackNoticeAddr = nil
         isRvpnLoginError = false
         isRvpnAccessDenied = false
         isRvpnManualDisconnect = false
@@ -376,6 +376,14 @@ public final class AppState: ObservableObject {
             } catch {
                 logManager.append("启动智能中继失败，回退为直连上游参数：\(error.localizedDescription)")
                 effectiveDialDirectProxy = configuredUpstream
+            }
+        }
+
+        let underlayBypass = await NetworkInterfaceService.detectUnderlayBypassIfNeeded()
+        if let bypass = underlayBypass {
+            logManager.append("检测到活跃的虚拟网卡代理（\(bypass.detectedTunInterface)），已自动将 RVPN 底层连接绑定至物理网卡 \(bypass.bindInterface)（DNS：\(bypass.localDNSServer)）以绕过虚拟网卡劫持")
+            if settings.tunMode && bypass.detectedTunUsesFakeIPRange {
+                logManager.append("警告：检测到其他软件的虚拟网卡（\(bypass.detectedTunInterface)）正使用 Fake-IP 网段（198.18.0.0/16），与本软件 TUN 模式可能产生路由或 DNS 冲突；若出现异常，建议关闭其中一方的 TUN 模式并改用「代理共存」")
             }
         }
 
@@ -410,6 +418,8 @@ public final class AppState: ObservableObject {
             tcpPortForwarding: settings.tcpPortForwarding,
             udpPortForwarding: settings.udpPortForwarding,
             dialDirectProxy: effectiveDialDirectProxy,
+            bindInterface: underlayBypass?.bindInterface ?? "",
+            localDnsServer: underlayBypass?.localDNSServer ?? "",
             clientDataFile: BinaryLocator.clientDataFileURL.path,
             graphCodeFile: BinaryLocator.graphCodeFileURL.path,
             loginDomain: settings.authAccountType.loginDomain
@@ -477,15 +487,12 @@ public final class AppState: ObservableObject {
                 let addr = relay.upstreamDisplayAddress
                 logManager.append("提示：未检测到上游代理 \(addr)，非校网流量已自动切换为直连模式（开启上游代理后将自动切回）")
                 postNotification(title: "上游代理未运行，已切为直连", body: "未检测到 \(addr)，非校网已自动直连；启动后将自动切回。")
-                // Defer the modal alert until RVPN reaches .ready so it never collides with captcha/SMS sheets.
-                pendingInitialFallbackNoticeAddr = addr
             }
         } catch {
             guard self.activeRvpnSessionID == sid else {
                 activeRelay?.stop()
                 return
             }
-            self.pendingInitialFallbackNoticeAddr = nil
             self.upstreamProxyRelay?.stop()
             self.upstreamProxyRelay = nil
             self.upstreamRelayState = nil
@@ -515,24 +522,12 @@ public final class AppState: ObservableObject {
                 title: "上游代理已断开，已自动切为直连",
                 body: "检测到 \(upstreamAddress) 不可用，非校网已自动直连；恢复后将自动切回。"
             )
-            if pendingChallenge == nil {
-                activeAlert = AlertMessage(
-                    title: "上游代理已断开，已自动切为直连",
-                    message: "检测到上游代理 \(upstreamAddress) 已关闭或不可达。\n为保证网络不中断，非校网流量已自动切换为直连模式；重新启动上游代理后将自动无缝切回。"
-                )
-            }
         case .upstreamActive:
             logManager.append("检测到上游代理 \(upstreamAddress) 已恢复，非校网流量已自动切回上游代理")
             postNotification(
                 title: "上游代理已恢复，已自动切回",
                 body: "检测到 \(upstreamAddress) 已重新上线，非校网流量已自动切回上游代理。"
             )
-            if pendingChallenge == nil {
-                activeAlert = AlertMessage(
-                    title: "上游代理已恢复，已自动切回",
-                    message: "检测到上游代理 \(upstreamAddress) 已重新上线，非校网流量已自动无缝切回上游代理。"
-                )
-            }
         }
     }
 
@@ -543,7 +538,6 @@ public final class AppState: ObservableObject {
         isRvpnManualDisconnect = manual
         rvpnReconnectTask?.cancel()
         rvpnReconnectTask = nil
-        pendingInitialFallbackNoticeAddr = nil
         pendingChallenge = nil
         if manual {
             isBusy = true
@@ -597,15 +591,6 @@ public final class AppState: ObservableObject {
                 if settings.autoSetProxy && !activeRvpnTunMode && !isSystemProxySet {
                     Task { [weak self] in
                         await self?.enableSystemProxy(askOverwrite: true)
-                    }
-                }
-                if let addr = pendingInitialFallbackNoticeAddr {
-                    pendingInitialFallbackNoticeAddr = nil
-                    if pendingChallenge == nil && activeAlert == nil {
-                        activeAlert = AlertMessage(
-                            title: "上游代理未运行，已自动切为直连",
-                            message: "未检测到上游代理 \(addr) 在运行。\n非校网流量已自动切换为直连模式，校内外网络均可正常访问；之后随时启动上游代理时将自动无缝切回，无需重连 RVPN。"
-                        )
                     }
                 }
             }
@@ -697,7 +682,6 @@ public final class AppState: ObservableObject {
         isRvpnReady = false
         assignedRvpnIP = nil
         isBusy = false
-        pendingInitialFallbackNoticeAddr = nil
         stopSystemProxyGuard()
         upstreamProxyRelay?.stop()
         upstreamProxyRelay = nil
@@ -936,6 +920,22 @@ public final class AppState: ObservableObject {
     }
 
     private func performWebLogin() async {
+        if !hasCompletedNetworkDetect {
+            isBusy = true
+            onStatusChanged?()
+            let detect = await NetworkDetectorService.detect()
+            lastDetectResult = detect
+            hasCompletedNetworkDetect = true
+            isBusy = false
+            onStatusChanged?()
+        }
+
+        if !lastDetectResult.isZjuNet {
+            await switchMode(to: .rvpn)
+            logManager.append("当前不是校园网环境，请通过 RVPN 访问校园网（已自动切换至 RVPN 模式）")
+            return
+        }
+
         guard !settings.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             showError("用户名不能为空，请先在「设置 -> 通用」中填写网络账号")
             return
@@ -964,6 +964,7 @@ public final class AppState: ObservableObject {
             sourceIP: ip,
             portalURL: portalURL,
             isInternetAvailable: lastDetectResult.isInternetAvailable,
+            isZjuNet: lastDetectResult.isZjuNet,
             isZjuWlan: lastDetectResult.isZjuWlan
         )
 
@@ -1182,6 +1183,7 @@ public final class AppState: ObservableObject {
         logManager.append("正在检测浙大有线网网关...")
         let detect = await NetworkDetectorService.detect()
         lastDetectResult = detect
+        hasCompletedNetworkDetect = true
         isBusy = false
         onStatusChanged?()
 
@@ -1296,6 +1298,7 @@ public final class AppState: ObservableObject {
             await MainActor.run {
                 guard let self else { return }
                 self.lastDetectResult = detect
+                self.hasCompletedNetworkDetect = true
                 self.logManager.append(detect.formattedLogLine, showTimestamp: false)
                 if self.mode == .webLogin {
                     Task { await self.refreshInterfaces() }
@@ -1390,6 +1393,7 @@ public final class AppState: ObservableObject {
         isRunningDiagnosis = true
         let result = await NetworkDetectorService.detect()
         lastDetectResult = result
+        hasCompletedNetworkDetect = true
         logManager.append(result.formattedLogLine, showTimestamp: false)
         isRunningDiagnosis = false
     }

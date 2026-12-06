@@ -19,8 +19,7 @@ public enum NetworkDetectorService {
         if !defaultTimedOut && defaultOutText.contains("Address:") {
             result.isDefaultDnsAvailable = true
             // Check answer section (after "Name:") for 10.x.x.x
-            let answerSection = defaultOutText.components(separatedBy: "Name:").dropFirst().joined(separator: "Name:")
-            if answerSection.contains("Address: 10.") || answerSection.contains("Address:  10.") || answerSection.contains("10.10.") {
+            if nslookupAnswerContainsCampusIP(defaultOutText) {
                 result.isZjuNet = true
                 result.isZjuDnsCorrect = true
             }
@@ -50,7 +49,8 @@ public enum NetworkDetectorService {
             }
         }
 
-        // 2. Fallback check against ZJU campus DNS 10.10.0.21
+        // 2. Fallback check against ZJU campus DNS 10.10.0.21 (and physical interface DHCP DNS if TUN is active).
+        // Require a genuine 10.x.x.x answer so third-party TUN Fake-IP (198.18.x.x) hijacks never cause false positives.
         if !result.isZjuNet {
             let zjuDnsOut = await ShellRunner.run(
                 executablePath: "/usr/bin/nslookup",
@@ -61,7 +61,23 @@ public enum NetworkDetectorService {
             let timedOut = zjuText.localizedCaseInsensitiveContains("timed out")
                 || zjuText.localizedCaseInsensitiveContains("no servers could be reached")
                 || zjuDnsOut.exitCode == -2
-            if !timedOut && zjuText.contains("Name:") {
+            if !timedOut && nslookupAnswerContainsCampusIP(zjuText) {
+                result.isZjuNet = true
+            }
+        }
+
+        if !result.isZjuNet, let bypass = await NetworkInterfaceService.detectUnderlayBypassIfNeeded(),
+           bypass.localDNSServer != NetworkInterfaceService.fallbackPublicDNSServer {
+            let physicalDnsOut = await ShellRunner.run(
+                executablePath: "/usr/bin/nslookup",
+                arguments: ["-timeout=2", "-retry=1", "dns1.zju.edu.cn", bypass.localDNSServer],
+                timeoutSeconds: 4
+            )
+            let physText = physicalDnsOut.combined
+            let timedOut = physText.localizedCaseInsensitiveContains("timed out")
+                || physText.localizedCaseInsensitiveContains("no servers could be reached")
+                || physicalDnsOut.exitCode == -2
+            if !timedOut && nslookupAnswerContainsCampusIP(physText) {
                 result.isZjuNet = true
             }
         }
@@ -131,6 +147,16 @@ public enum NetworkDetectorService {
         result.isProxyEnabled = SystemProxyService.isSystemProxyEnabled()
 
         return result
+    }
+
+    /// Verifies that an `nslookup` answer section (after `Name:`) resolves to a genuine
+    /// ZJU campus `10.x.x.x` address rather than a third-party TUN Fake-IP (`198.18.x.x`).
+    public static func nslookupAnswerContainsCampusIP(_ output: String) -> Bool {
+        let answerSection = output.components(separatedBy: "Name:").dropFirst().joined(separator: "Name:")
+        guard !answerSection.isEmpty else { return false }
+        return answerSection.contains("Address: 10.")
+            || answerSection.contains("Address:  10.")
+            || answerSection.contains("10.10.")
     }
 
     private static func detectCurrentWiFiSSID(ports: [HardwarePortInfo]) async -> String? {

@@ -43,7 +43,178 @@ public struct HardwarePortInfo: Sendable {
     }
 }
 
+public struct UnderlayBypassConfig: Equatable, Sendable {
+    public let detectedTunInterface: String
+    public let detectedTunUsesFakeIPRange: Bool
+    public let bindInterface: String
+    public let localDNSServer: String
+
+    public init(
+        detectedTunInterface: String,
+        detectedTunUsesFakeIPRange: Bool,
+        bindInterface: String,
+        localDNSServer: String
+    ) {
+        self.detectedTunInterface = detectedTunInterface
+        self.detectedTunUsesFakeIPRange = detectedTunUsesFakeIPRange
+        self.bindInterface = bindInterface
+        self.localDNSServer = localDNSServer
+    }
+}
+
 public enum NetworkInterfaceService {
+    public static let fallbackPublicDNSServer = "223.5.5.5"
+
+    public static func isVirtualOrTunnelInterface(_ name: String) -> Bool {
+        let prefixes = [
+            "utun", "tun", "tap", "lo", "ppp", "ipsec",
+            "gif", "stf", "awdl", "llw", "anpi", "bridge",
+            "ap", "nan", "feth", "vmenet"
+        ]
+        return prefixes.contains { name.hasPrefix($0) }
+    }
+
+    public static func isFakeIPv4(_ ip: String) -> Bool {
+        ip.hasPrefix("198.18.") || ip.hasPrefix("198.19.")
+    }
+
+    /// Detects whether a third-party TUN virtual interface (e.g. Clash/Mihomo/Surge/Sing-box TUN)
+    /// is actively hijacking system IPv4 routes or holding a Fake-IP (198.18.0.0/15) address.
+    public static func detectActiveThirdPartyTun(
+        netstatOutput: String,
+        ipv4Map: [String: String]
+    ) -> (interface: String, usesFakeIPRange: Bool)? {
+        let hijackDestinations: Set<String> = [
+            "default", "0/1", "0.0.0.0/1",
+            "1", "1/8", "2/7", "4/6", "8/5",
+            "16/4", "32/3", "64/2",
+            "128/1", "128.0/1", "128.0.0.0/1",
+            "198.18", "198.18/15", "198.18/16", "198.18.0/16"
+        ]
+
+        // Prefer routes actively hijacking traffic through a utun*/tun* interface.
+        for line in netstatOutput.components(separatedBy: .newlines) {
+            let cols = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard cols.count >= 4 else { continue }
+            let destination = cols[0]
+            let gateway = cols[1]
+            let netif = cols[3]
+            guard netif.hasPrefix("utun") || netif.hasPrefix("tun") else { continue }
+            guard hijackDestinations.contains(destination) else { continue }
+            let usesFakeIP = isFakeIPv4(gateway)
+                || destination.hasPrefix("198.18")
+                || (ipv4Map[netif].map(isFakeIPv4) ?? false)
+            return (netif, usesFakeIP)
+        }
+
+        // Fallback: any active utun*/tun* holding a 198.18.0.0/15 Fake-IP address.
+        for (iface, ip) in ipv4Map.sorted(by: { $0.key < $1.key }) {
+            if (iface.hasPrefix("utun") || iface.hasPrefix("tun")) && isFakeIPv4(ip) {
+                return (iface, true)
+            }
+        }
+
+        return nil
+    }
+
+    /// Resolves the active physical default-route interface (e.g. `en0`) from `netstat -rn -f inet`,
+    /// ignoring TUN / loopback / virtual interfaces.
+    public static func detectPhysicalDefaultInterface(
+        netstatOutput: String,
+        ipv4Map: [String: String]
+    ) -> String? {
+        var fallbackDefault: String?
+        for line in netstatOutput.components(separatedBy: .newlines) {
+            let cols = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard cols.count >= 4, cols[0] == "default" else { continue }
+            let gateway = cols[1]
+            let netif = cols[3]
+            guard !isVirtualOrTunnelInterface(netif) else { continue }
+            if ipv4Map[netif] != nil {
+                return netif
+            }
+            if fallbackDefault == nil && AppSettings.isValidIPv4(gateway) {
+                fallbackDefault = netif
+            }
+        }
+        if let fallbackDefault {
+            return fallbackDefault
+        }
+        return ipv4Map.keys.sorted().first(where: { $0.hasPrefix("en") })
+    }
+
+    /// Parses the first routable, non-loopback, non-Fake-IP IPv4 DNS server from `ipconfig` output.
+    public static func parseFirstUsableDNS(from output: String) -> String? {
+        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",{}();"))
+        for token in output.components(separatedBy: separators) {
+            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard AppSettings.isValidIPv4(trimmed) else { continue }
+            if trimmed == "0.0.0.0"
+                || trimmed.hasPrefix("127.")
+                || trimmed.hasPrefix("169.254.")
+                || isFakeIPv4(trimmed) {
+                continue
+            }
+            return trimmed
+        }
+        return nil
+    }
+
+    public static func detectPhysicalDNSServer(for device: String) async -> String {
+        let dnsOpt = await ShellRunner.run(
+            executablePath: "/usr/sbin/ipconfig",
+            arguments: ["getoption", device, "domain_name_server"],
+            timeoutSeconds: 2
+        )
+        if let dns = parseFirstUsableDNS(from: dnsOpt.stdout) {
+            return dns
+        }
+
+        let packetOut = await ShellRunner.run(
+            executablePath: "/usr/sbin/ipconfig",
+            arguments: ["getpacket", device],
+            timeoutSeconds: 2
+        )
+        for line in packetOut.stdout.components(separatedBy: .newlines) {
+            if line.contains("domain_name_server"), let dns = parseFirstUsableDNS(from: line) {
+                return dns
+            }
+        }
+
+        return fallbackPublicDNSServer
+    }
+
+    /// If a third-party TUN interface is currently hijacking routes/DNS (e.g. Clash TUN mode),
+    /// returns the physical underlay interface and its real DHCP DNS so `zju-connect` can bind
+    /// directly via `IP_BOUND_IF` and resolve the VPN gateway without hitting Fake-IP / TUN loops.
+    public static func detectUnderlayBypassIfNeeded() async -> UnderlayBypassConfig? {
+        let netstat = await ShellRunner.run(
+            executablePath: "/usr/sbin/netstat",
+            arguments: ["-rn", "-f", "inet"],
+            timeoutSeconds: 2
+        )
+        let ipMap = activeIPv4Map()
+        guard let tun = detectActiveThirdPartyTun(netstatOutput: netstat.stdout, ipv4Map: ipMap) else {
+            return nil
+        }
+
+        var physicalInterface = detectPhysicalDefaultInterface(netstatOutput: netstat.stdout, ipv4Map: ipMap)
+        if physicalInterface == nil {
+            physicalInterface = await listSelectableInterfaces().first?.bsdName
+        }
+        guard let bindIf = physicalInterface, !bindIf.isEmpty else {
+            return nil
+        }
+
+        let dns = await detectPhysicalDNSServer(for: bindIf)
+        return UnderlayBypassConfig(
+            detectedTunInterface: tun.interface,
+            detectedTunUsesFakeIPRange: tun.usesFakeIPRange,
+            bindInterface: bindIf,
+            localDNSServer: dns
+        )
+    }
+
     public static func listHardwarePorts() async -> [HardwarePortInfo] {
         let result = await ShellRunner.run(
             executablePath: "/usr/sbin/networksetup",

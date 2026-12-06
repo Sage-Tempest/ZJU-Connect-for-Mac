@@ -17,6 +17,8 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
     public var tcpPortForwarding: String
     public var udpPortForwarding: String
     public var dialDirectProxy: String
+    public var bindInterface: String
+    public var localDnsServer: String
     public var clientDataFile: String
     public var graphCodeFile: String
     public var loginDomain: String
@@ -38,6 +40,8 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
         tcpPortForwarding: String = "",
         udpPortForwarding: String = "",
         dialDirectProxy: String = "",
+        bindInterface: String = "",
+        localDnsServer: String = "",
         clientDataFile: String = "",
         graphCodeFile: String = "",
         loginDomain: String = "Radius"
@@ -58,6 +62,8 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
         self.tcpPortForwarding = tcpPortForwarding
         self.udpPortForwarding = udpPortForwarding
         self.dialDirectProxy = dialDirectProxy
+        self.bindInterface = bindInterface
+        self.localDnsServer = localDnsServer
         self.clientDataFile = clientDataFile
         self.graphCodeFile = graphCodeFile
         self.loginDomain = loginDomain
@@ -109,6 +115,12 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
         }
         if !dialDirectProxy.isEmpty {
             args += ["--dial-direct-proxy", dialDirectProxy]
+        }
+        if !bindInterface.isEmpty {
+            args += ["--bind-interface", bindInterface]
+        }
+        if !localDnsServer.isEmpty {
+            args += ["--local-dns-server", localDnsServer]
         }
         if !clientDataFile.isEmpty {
             args += ["--client-data-file", clientDataFile]
@@ -336,6 +348,17 @@ public final class ZjuConnectController: @unchecked Sendable {
             let process = Process()
             process.executableURL = binaryURL
             process.arguments = args
+
+            // Strip inherited proxy environment variables so Go's HTTP transport
+            // never routes RVPN underlay authentication through an external proxy.
+            var env = ProcessInfo.processInfo.environment
+            for key in [
+                "http_proxy", "https_proxy", "all_proxy", "ftp_proxy",
+                "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY"
+            ] {
+                env.removeValue(forKey: key)
+            }
+            process.environment = env
 
             let inPipe = Pipe()
             let outPipe = Pipe()

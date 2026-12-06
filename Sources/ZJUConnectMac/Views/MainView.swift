@@ -153,23 +153,24 @@ public struct MainView: View {
                 )
             }
         }
-        .alert(item: $appState.activeAlert) { alert in
+        .alert(
+            appState.activeAlert?.title ?? "",
+            isPresented: Binding(
+                get: { appState.activeAlert != nil },
+                set: { if !$0 { appState.activeAlert = nil } }
+            ),
+            presenting: appState.activeAlert
+        ) { alert in
             if let url = alert.linkURL, let linkTitle = alert.linkTitle {
-                Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    primaryButton: .default(Text(linkTitle)) {
-                        NSWorkspace.shared.open(url)
-                    },
-                    secondaryButton: .cancel(Text("关闭"))
-                )
+                Button(linkTitle) {
+                    NSWorkspace.shared.open(url)
+                }
+                Button("关闭", role: .cancel) {}
             } else {
-                Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    dismissButton: .default(Text("确定"))
-                )
+                Button("确定", role: .cancel) {}
             }
+        } message: { alert in
+            Text(alert.message)
         }
         .alert("警告", isPresented: $appState.showProxyOverwriteConfirm) {
             Button("取消", role: .cancel) {}
@@ -668,24 +669,45 @@ public struct MainView: View {
 
             infoRow(label: "认证门户", value: appState.settings.resolvedWebLoginURL)
 
-            if appState.lastDetectResult.isInternetAvailable && !appState.lastDetectResult.isZjuWlan && !appState.isWebLogged {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AppDesign.successGreen)
-                    Text("当前网络已联网，无需重复登录")
-                        .font(AppTypography.captionMedium)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+            if !appState.isWebLogged && appState.hasCompletedNetworkDetect {
+                if !appState.lastDetectResult.isZjuNet {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AppDesign.warningAmber)
+                        Text("当前不是校园网环境，请通过 RVPN 访问校园网")
+                            .font(AppTypography.captionMedium)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(AppDesign.warningAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(AppDesign.warningAmber.opacity(0.32), lineWidth: 0.75)
+                    )
+                } else if appState.lastDetectResult.isInternetAvailable && !appState.lastDetectResult.isZjuWlan {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AppDesign.successGreen)
+                        Text("当前网络已联网，无需重复登录")
+                            .font(AppTypography.captionMedium)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(AppDesign.successGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(AppDesign.successGreen.opacity(0.28), lineWidth: 0.75)
+                    )
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(AppDesign.successGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(AppDesign.successGreen.opacity(0.28), lineWidth: 0.75)
-                )
             }
         }
     }

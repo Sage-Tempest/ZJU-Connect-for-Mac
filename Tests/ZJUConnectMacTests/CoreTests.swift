@@ -1007,7 +1007,117 @@ struct CoreTests {
         )
         #expect(unknownTraceback.friendlyMessage == "网页认证登录失败，详情请查看运行日志。")
 
+        let nonCampusEnv = WebLoginService.interpretLoginOutput(
+            text: sslTraceback,
+            exitCode: 1,
+            isInternetAvailable: true,
+            isZjuNet: false,
+            isZjuWlan: false
+        )
+        #expect(nonCampusEnv.success == false)
+        #expect(nonCampusEnv.friendlyMessage == "当前不是校园网环境，请通过 RVPN 访问校园网。")
+
         let okRes = WebLoginService.interpretLoginOutput(text: "[Already Online]", exitCode: 0)
         #expect(okRes.success == true)
+    }
+
+    @Test("Third-party TUN detection, physical underlay interface, and DNS parsing")
+    func thirdPartyTunUnderlayBypassDetection() {
+        let clashNetstat = """
+        Routing tables
+
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            10.131.191.131     UGScg                 en0
+        1                  198.18.0.1         UGSc             utun1024
+        2/7                198.18.0.1         UGSc             utun1024
+        8/5                198.18.0.1         UGSc             utun1024
+        128.0/1            198.18.0.1         UGSc             utun1024
+        198.18.0.1         198.18.0.1         UH               utun1024
+        """
+        let ipMap = ["en0": "10.131.191.107", "utun1024": "198.18.0.1"]
+
+        let detected = NetworkInterfaceService.detectActiveThirdPartyTun(
+            netstatOutput: clashNetstat,
+            ipv4Map: ipMap
+        )
+        #expect(detected?.interface == "utun1024")
+        #expect(detected?.usesFakeIPRange == true)
+
+        let physical = NetworkInterfaceService.detectPhysicalDefaultInterface(
+            netstatOutput: clashNetstat,
+            ipv4Map: ipMap
+        )
+        #expect(physical == "en0")
+
+        let cleanNetstat = """
+        Internet:
+        Destination        Gateway            Flags               Netif Expire
+        default            192.168.1.1        UGScg                 en0
+        127.0.0.1          127.0.0.1          UH                    lo0
+        """
+        #expect(NetworkInterfaceService.detectActiveThirdPartyTun(netstatOutput: cleanNetstat, ipv4Map: ["en0": "192.168.1.10"]) == nil)
+
+        #expect(NetworkInterfaceService.parseFirstUsableDNS(from: "10.131.191.131\n") == "10.131.191.131")
+        #expect(NetworkInterfaceService.parseFirstUsableDNS(from: "domain_name_server (ip_mult): {198.18.0.2, 127.0.0.1, 10.10.0.21}") == "10.10.0.21")
+        #expect(NetworkInterfaceService.parseFirstUsableDNS(from: "198.18.0.2\n127.0.0.1") == nil)
+    }
+
+    @Test("zju-connect CLI arguments include bind-interface and local-dns-server when set")
+    func zjuConnectUnderlayBypassArguments() {
+        let opts = ZjuConnectLaunchOptions(
+            protocolName: "atrust",
+            username: "3200100000",
+            password: "secret",
+            bindInterface: "en0",
+            localDnsServer: "10.131.191.131"
+        )
+        let args = opts.buildArguments()
+        if let bindIdx = args.firstIndex(of: "--bind-interface") {
+            #expect(args[bindIdx + 1] == "en0")
+        } else {
+            Issue.record("Missing --bind-interface argument")
+        }
+        if let dnsIdx = args.firstIndex(of: "--local-dns-server") {
+            #expect(args[dnsIdx + 1] == "10.131.191.131")
+        } else {
+            Issue.record("Missing --local-dns-server argument")
+        }
+
+        let defaultArgs = ZjuConnectLaunchOptions(
+            protocolName: "atrust",
+            username: "3200100000",
+            password: "secret"
+        ).buildArguments()
+        #expect(!defaultArgs.contains("--bind-interface"))
+        #expect(!defaultArgs.contains("--local-dns-server"))
+    }
+
+    @Test("NetworkDetectorService ignores Clash Fake-IP answers when checking campus DNS")
+    func campusDNSFakeIPRejection() {
+        let fakeIPAnswer = """
+        Server:\t\t10.10.0.21
+        Address:\t10.10.0.21#53
+
+        Non-authoritative answer:
+        Name:\tdns1.zju.edu.cn
+        Address: 198.18.0.42
+        """
+        #expect(NetworkDetectorService.nslookupAnswerContainsCampusIP(fakeIPAnswer) == false)
+
+        let realCampusAnswer = """
+        Server:\t\t10.10.0.21
+        Address:\t10.10.0.21#53
+
+        Name:\tdns1.zju.edu.cn
+        Address: 10.10.0.21
+        """
+        #expect(NetworkDetectorService.nslookupAnswerContainsCampusIP(realCampusAnswer) == true)
+    }
+
+    @Test("UpstreamProxyRelay direct TCP parameters explicitly bypass macOS system proxies")
+    func upstreamRelayDirectParametersBypassSystemProxy() {
+        let params = UpstreamProxyRelay.makeDirectTCPParameters()
+        #expect(params.preferNoProxies == true)
     }
 }

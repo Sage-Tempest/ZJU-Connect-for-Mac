@@ -231,6 +231,7 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         echo "$$" > "$STARTED_FILE"
         rm -f "$0" 2>/dev/null || true
 
+        unset http_proxy https_proxy all_proxy ftp_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY
         \(quotedCmd) < "$IN_FIFO" >> "$OUT_LOG" 2>&1 &
         CHILD_PID=$!
 
