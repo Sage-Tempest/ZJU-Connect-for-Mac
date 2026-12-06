@@ -111,6 +111,8 @@ public final class AppState: ObservableObject {
     private var networkDetectTask: Task<Void, Never>?
     private var networkDetectGeneration: UInt64 = 0
     private var hasCompletedAutoUpdateCheck = false
+    private var webLoggedWasZjuWlan = false
+    private var webLoggedAt: Date?
 
     public var onStatusChanged: (() -> Void)?
     public var onRequestLogDrawerChange: ((Bool) -> Void)?
@@ -978,6 +980,8 @@ public final class AppState: ObservableObject {
         isBusy = false
         if result.success {
             isWebLogged = true
+            webLoggedWasZjuWlan = lastDetectResult.isZjuWlan
+            webLoggedAt = Date()
             logManager.append("登录成功！")
             postNotification(title: "网页认证登录", body: "登录成功！")
             refreshNetworkDetectionInBackground()
@@ -1014,11 +1018,20 @@ public final class AppState: ObservableObject {
         isBusy = false
         if result.success {
             isWebLogged = false
+            webLoggedWasZjuWlan = false
+            webLoggedAt = nil
             logManager.append(result.friendlyMessage)
             refreshNetworkDetectionInBackground()
         } else {
-            logManager.append(result.friendlyMessage)
-            showError(result.friendlyMessage)
+            if !lastDetectResult.isZjuNet {
+                isWebLogged = false
+                webLoggedWasZjuWlan = false
+                webLoggedAt = nil
+                logManager.append("当前已不在校园网环境，已自动重置网页认证登录状态。")
+            } else {
+                logManager.append(result.friendlyMessage)
+                showError(result.friendlyMessage)
+            }
         }
         if !result.rawOutput.isEmpty {
             logManager.append(result.rawOutput, showTimestamp: false)
@@ -1061,6 +1074,8 @@ public final class AppState: ObservableObject {
                 self.hasCompletedInitialDetect = true
                 self.isRefreshingNetwork = false
 
+                self.reconcileSessionStates(with: detectResult)
+
                 if !logOnlyOnChange || !hadInitial || detectResult != previous {
                     self.logManager.append(detectResult.formattedLogLine, showTimestamp: false)
                 }
@@ -1074,6 +1089,52 @@ public final class AppState: ObservableObject {
                 if detectResult.isInternetAvailable && self.settings.autoCheckUpdates && !self.hasCompletedAutoUpdateCheck && !self.isCheckingUpdates {
                     Task { [weak self] in
                         await self?.checkForUpdates(interactive: false)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reconciles `isWebLogged` and `isL2tpConnected` against live network changes
+    /// (e.g. switching away from ZJUWLAN to another Wi-Fi/hotspot, or disconnecting L2TP externally).
+    private func reconcileSessionStates(with detect: NetworkDetectResult) {
+        if isWebLogged && !isBusy {
+            let leftCampus = !detect.isZjuNet
+            let switchedOffZjuWlan = detect.isZjuWlanSecure || (webLoggedWasZjuWlan && !detect.isZjuWlan)
+            let pastGracePeriod = webLoggedAt.map { Date().timeIntervalSince($0) > 6.0 } ?? true
+            let kickedOfflineOnPortal = pastGracePeriod && !detect.isInternetAvailable
+
+            if leftCampus || switchedOffZjuWlan || kickedOfflineOnPortal {
+                isWebLogged = false
+                webLoggedWasZjuWlan = false
+                webLoggedAt = nil
+                if leftCampus {
+                    logManager.append("检测到已离开校园网环境，网页认证状态已自动重置为未登录。")
+                } else if switchedOffZjuWlan {
+                    logManager.append("检测到已从 ZJUWLAN 切换至其他网络，网页认证状态已自动重置为未登录。")
+                } else {
+                    logManager.append("检测到当前网络已离线，网页认证状态已自动重置为未登录。")
+                }
+            }
+        }
+
+        if (isL2tpConnected || mode == .l2tp) && !isBusy {
+            let l2tpName = settings.l2tpName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !l2tpName.isEmpty else { return }
+            Task { [weak self] in
+                let state = await L2TPService.connectionState(vpnName: l2tpName)
+                await MainActor.run {
+                    guard let self, !self.isBusy else { return }
+                    if self.isL2tpConnected && (state == .disconnected || state == .unknown) {
+                        self.isL2tpConnected = false
+                        self.l2tpMonitorTask?.cancel()
+                        self.l2tpMonitorTask = nil
+                        self.logManager.append("检测到系统 L2TP VPN「\(l2tpName)」已断开，状态已同步更新。")
+                        self.onStatusChanged?()
+                    } else if !self.isL2tpConnected && self.mode == .l2tp && state == .connected {
+                        self.isL2tpConnected = true
+                        self.logManager.append("检测到系统 L2TP VPN「\(l2tpName)」已连接，状态已同步更新。")
+                        self.onStatusChanged?()
                     }
                 }
             }
