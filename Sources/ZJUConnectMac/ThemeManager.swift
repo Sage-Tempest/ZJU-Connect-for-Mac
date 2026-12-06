@@ -59,7 +59,7 @@ public final class ThemeManager: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 // Small delay so macOS commits the new AppleAccentColor to global defaults before we read it
-                try? await Task.sleep(nanoseconds: 120_000_000)
+                try? await Task.sleep(for: .milliseconds(120))
                 self?.refreshAccentColors()
             }
         }

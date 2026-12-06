@@ -35,7 +35,7 @@ private final class MainUIModel: ObservableObject {
             copiedProxyToast = true
         }
         toastResetTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(for: .milliseconds(1800))
             guard !Task.isCancelled else { return }
             withAnimation(AppMotion.quickFeedback) {
                 self?.copiedProxyToast = false
@@ -153,23 +153,24 @@ public struct MainView: View {
                 )
             }
         }
-        .alert(item: $appState.activeAlert) { alert in
+        .alert(
+            appState.activeAlert?.title ?? "",
+            isPresented: Binding(
+                get: { appState.activeAlert != nil },
+                set: { if !$0 { appState.activeAlert = nil } }
+            ),
+            presenting: appState.activeAlert
+        ) { alert in
             if let url = alert.linkURL, let linkTitle = alert.linkTitle {
-                Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    primaryButton: .default(Text(linkTitle)) {
-                        NSWorkspace.shared.open(url)
-                    },
-                    secondaryButton: .cancel(Text("关闭"))
-                )
+                Button(linkTitle) {
+                    NSWorkspace.shared.open(url)
+                }
+                Button("关闭", role: .cancel) {}
             } else {
-                Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    dismissButton: .default(Text("确定"))
-                )
+                Button("确定", role: .cancel) {}
             }
+        } message: { alert in
+            Text(alert.message)
         }
         .alert("警告", isPresented: $appState.showProxyOverwriteConfirm) {
             Button("取消", role: .cancel) {}
@@ -276,19 +277,34 @@ public struct MainView: View {
 
                 Spacer()
 
-                // Live network environment pill in header (clean, readable, no mystery icons)
-                HStack(spacing: 5) {
-                    Image(systemName: appState.lastDetectResult.isZjuNet ? "building.columns.fill" : "globe")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(appState.lastDetectResult.isZjuNet ? AppDesign.successGreen : .secondary)
-                    Text(networkEnvironmentBadge)
-                        .font(AppTypography.badge)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                // Live clickable network environment pill in header (click to refresh immediately)
+                Button {
+                    appState.scheduleNetworkDetect(delay: .zero, logOnlyOnChange: false, manual: true, refreshInterfacesIfWebLogin: true)
+                } label: {
+                    HStack(spacing: 5) {
+                        if appState.isRefreshingNetwork || !appState.hasCompletedInitialDetect {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.75)
+                                .frame(width: 11, height: 11)
+                        } else {
+                            Image(systemName: appState.lastDetectResult.isZjuNet ? "building.columns.fill" : "globe")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(appState.lastDetectResult.isZjuNet ? AppDesign.successGreen : .secondary)
+                        }
+                        Text(networkEnvironmentBadge)
+                            .font(AppTypography.badge)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .liquidGlassCapsule()
+                    .contentShape(Capsule())
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .liquidGlassCapsule()
+                .buttonStyle(.plain)
+                .disabled(appState.isRefreshingNetwork)
+                .help(networkEnvironmentTooltip)
             }
             .padding(.top, topSafePadding)
 
@@ -852,12 +868,21 @@ public struct MainView: View {
     }
 
     private var networkEnvironmentBadge: String {
+        guard appState.hasCompletedInitialDetect else { return "检测网络中..." }
         let d = appState.lastDetectResult
         if d.isZjuLan { return "浙大有线网 (\(d.zjuLanGateway))" }
         if d.isZjuWlanSecure { return "ZJUWLAN-Secure" }
         if d.isZjuWlan { return "ZJUWLAN" }
         if d.isZjuNet { return "ZJU 校园网" }
         return d.isInternetAvailable ? "校外互联网" : "未检测到互联网"
+    }
+
+    private var networkEnvironmentTooltip: String {
+        guard appState.hasCompletedInitialDetect else { return "正在检测当前网络环境..." }
+        let d = appState.lastDetectResult
+        let net = d.isInternetAvailable ? "已连通" : "未连通"
+        let proxy = d.isProxyEnabled ? "已开启" : "未开启"
+        return "互联网：\(net) · 系统代理：\(proxy)（点击立即刷新）"
     }
 
     private var isPrimaryActive: Bool {
@@ -1023,7 +1048,7 @@ private struct LogDrawerView: View {
                 }
                 .adaptiveSurfaceCard(cornerRadius: 14)
                 .padding(.horizontal, 16)
-                .onChange(of: logManager.lastEntryID) { lastID in
+                .onValueChange(of: logManager.lastEntryID) { lastID in
                     guard model.autoScrollEnabled, lastID > 0 else { return }
                     if let targetID = displayed.last?.id {
                         withAnimation(.easeOut(duration: 0.12)) {
@@ -1125,5 +1150,19 @@ private struct LogDrawerView: View {
             return AppDesign.successGreen
         }
         return .primary
+    }
+}
+
+private extension View {
+    /// Uses macOS 14+ two-parameter `onChange(of:)` while maintaining macOS 13 compatibility.
+    @ViewBuilder
+    func onValueChange<V: Equatable>(of value: V, perform action: @escaping (V) -> Void) -> some View {
+        if #available(macOS 14.0, *) {
+            self.onChange(of: value) { _, newValue in
+                action(newValue)
+            }
+        } else {
+            self.onChange(of: value, perform: action)
+        }
     }
 }

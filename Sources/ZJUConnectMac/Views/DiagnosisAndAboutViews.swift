@@ -441,7 +441,7 @@ private final class GuideTopicModel: ObservableObject {
         tempSshToastTask?.cancel()
         withAnimation(AppMotion.quickFeedback) { copiedTempSshToast = true }
         tempSshToastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(for: .milliseconds(1800))
             guard !Task.isCancelled else { return }
             withAnimation(AppMotion.quickFeedback) { self?.copiedTempSshToast = false }
         }
@@ -451,7 +451,7 @@ private final class GuideTopicModel: ObservableObject {
         sshToastTask?.cancel()
         withAnimation(AppMotion.quickFeedback) { copiedSshToast = true }
         sshToastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(for: .milliseconds(1800))
             guard !Task.isCancelled else { return }
             withAnimation(AppMotion.quickFeedback) { self?.copiedSshToast = false }
         }

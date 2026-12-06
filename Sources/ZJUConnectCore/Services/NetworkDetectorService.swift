@@ -1,5 +1,6 @@
 import Foundation
 import CoreWLAN
+import Network
 
 public enum ZjuWiFiKind: Equatable, Sendable {
     case none
@@ -297,5 +298,67 @@ public enum NetworkDetectorService {
             }
         }
         return mapping
+    }
+}
+
+/// Lightweight event-driven macOS `NWPathMonitor` wrapper (zero polling, zero idle CPU).
+/// Emits `onChange` only when the active network path fingerprint actually changes (cable plug/unplug,
+/// Wi-Fi switch, VPN/TUN route transition, or gateway update).
+public final class NetworkPathWatcher: @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "com.zjuconnect.mac.network-path-watcher", qos: .utility)
+    private var monitor: NWPathMonitor?
+    private var lastFingerprint: String?
+
+    public init() {}
+
+    public func start(onChange: @escaping @Sendable () -> Void) {
+        stop()
+        let newMonitor = NWPathMonitor()
+        newMonitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let ifaces = path.availableInterfaces
+                .map { "\($0.name):\($0.type)" }
+                .sorted()
+                .joined(separator: ",")
+            let gateways = path.gateways
+                .map { "\($0)" }
+                .sorted()
+                .joined(separator: ",")
+            let fingerprint = "\(path.status)|\(ifaces)|\(gateways)|dns=\(path.supportsDNS)"
+
+            let shouldNotify: Bool = self.lock.withLock {
+                if self.lastFingerprint == nil {
+                    // Record initial snapshot without firing redundant startup trigger
+                    self.lastFingerprint = fingerprint
+                    return false
+                }
+                guard self.lastFingerprint != fingerprint else { return false }
+                self.lastFingerprint = fingerprint
+                return true
+            }
+            if shouldNotify {
+                onChange()
+            }
+        }
+        lock.withLock {
+            self.monitor = newMonitor
+            self.lastFingerprint = nil
+        }
+        newMonitor.start(queue: queue)
+    }
+
+    public func stop() {
+        let old: NWPathMonitor? = lock.withLock {
+            let m = self.monitor
+            self.monitor = nil
+            self.lastFingerprint = nil
+            return m
+        }
+        old?.cancel()
+    }
+
+    deinit {
+        stop()
     }
 }

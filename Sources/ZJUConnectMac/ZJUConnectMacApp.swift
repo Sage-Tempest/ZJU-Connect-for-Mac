@@ -53,7 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !others.isEmpty {
                 isSecondaryInstance = true
                 DistributedNotificationCenter.default().post(name: Self.reopenNotification, object: nil)
-                others.first?.activate(options: [.activateIgnoringOtherApps])
+                if #available(macOS 14.0, *) {
+                    others.first?.activate(options: [])
+                } else {
+                    others.first?.activate(options: [.activateIgnoringOtherApps])
+                }
                 NSApp.terminate(nil)
                 return
             }
@@ -290,6 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showMainWindow() {
+        let wasVisible = mainWindow?.isVisible ?? false
         if mainWindow == nil {
             setupMainWindow()
         }
@@ -300,7 +305,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         }
-        NSApp.activate(ignoringOtherApps: true)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if !wasVisible && appState.hasCompletedInitialDetect {
+            appState.scheduleNetworkDetect(delay: .zero, logOnlyOnChange: true)
+        }
     }
 
     // MARK: - Native macOS Main Menu

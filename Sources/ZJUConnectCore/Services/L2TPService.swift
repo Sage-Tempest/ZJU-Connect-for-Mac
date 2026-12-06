@@ -199,7 +199,7 @@ public enum L2TPService {
         // `Connecting` or a 3s grace period before treating `Disconnected` as a dial failure.
         var sawConnecting = false
         for attempt in 0..<30 {
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(for: .milliseconds(500))
             let state = await connectionState(vpnName: vpnName)
             if state == .connected {
                 return (true, "连接成功！")
@@ -226,7 +226,7 @@ public enum L2TPService {
             timeoutSeconds: 10
         )
         for _ in 0..<10 {
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(for: .milliseconds(300))
             if await connectionState(vpnName: vpnName) == .disconnected {
                 return (true, "断开成功！")
             }

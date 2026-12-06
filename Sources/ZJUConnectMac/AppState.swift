@@ -58,6 +58,8 @@ public final class AppState: ObservableObject {
     @Published public var interfaces: [NetworkInterfaceItem] = []
     @Published public var selectedInterfaceID: String = "默认"
     @Published public var lastDetectResult = NetworkDetectResult()
+    @Published public var hasCompletedInitialDetect = false
+    @Published public var isRefreshingNetwork = false
 
     @Published public var showSettings = false
     @Published public var showDiagnosis = false
@@ -105,6 +107,10 @@ public final class AppState: ObservableObject {
     private var isL2tpReconnecting = false
     private var isFirstModeSetup = true
     private var hasStarted = false
+    private let networkPathWatcher = NetworkPathWatcher()
+    private var networkDetectTask: Task<Void, Never>?
+    private var networkDetectGeneration: UInt64 = 0
+    private var hasCompletedAutoUpdateCheck = false
 
     public var onStatusChanged: (() -> Void)?
     public var onRequestLogDrawerChange: ((Bool) -> Void)?
@@ -148,9 +154,14 @@ public final class AppState: ObservableObject {
                 self.logManager.append("检测到上次异常退出遗留的系统代理配置，已自动恢复（\(recovered)）")
             }
         }
+        networkPathWatcher.start { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.scheduleNetworkDetect(delay: .seconds(1), logOnlyOnChange: true, refreshInterfacesIfWebLogin: true)
+            }
+        }
         if settings.autoCheckUpdates {
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                try? await Task.sleep(for: .seconds(3))
                 guard !Task.isCancelled else { return }
                 await self?.checkForUpdates(interactive: false)
             }
@@ -271,15 +282,8 @@ public final class AppState: ObservableObject {
         logManager.append("工作模式设置为：\(newMode.rawValue)")
         onStatusChanged?()
 
-        // Start async network detection
-        Task { [weak self] in
-            let detectResult = await NetworkDetectorService.detect()
-            await MainActor.run {
-                guard let self else { return }
-                self.lastDetectResult = detectResult
-                self.logManager.append(detectResult.formattedLogLine, showTimestamp: false)
-            }
-        }
+        // Start serialized, generation-guarded async network detection
+        scheduleNetworkDetect(delay: .zero, logOnlyOnChange: false)
 
         switch newMode {
         case .rvpn:
@@ -601,6 +605,7 @@ public final class AppState: ObservableObject {
                         await self?.enableSystemProxy(askOverwrite: true)
                     }
                 }
+                scheduleNetworkDetect(delay: .milliseconds(700), logOnlyOnChange: true)
                 if let addr = pendingInitialFallbackNoticeAddr {
                     pendingInitialFallbackNoticeAddr = nil
                     if pendingChallenge == nil && activeAlert == nil {
@@ -680,7 +685,7 @@ public final class AppState: ObservableObject {
                 }
             }
             rvpnReconnectTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
+                try? await Task.sleep(for: .seconds(delaySeconds))
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.isRvpnConnected, !self.isRvpnManualDisconnect else { return }
@@ -712,6 +717,7 @@ public final class AppState: ObservableObject {
         if wasConnected {
             logManager.append("RVPN 断开！")
             postNotification(title: "RVPN", body: "RVPN 已断开")
+            scheduleNetworkDetect(delay: .milliseconds(700), logOnlyOnChange: true)
         }
 
         if isSystemProxySet || isUpdatingProxy {
@@ -808,7 +814,7 @@ public final class AppState: ObservableObject {
         if waitForInFlight {
             var waited = 0
             while isUpdatingProxy && waited < 100 {
-                try? await Task.sleep(nanoseconds: 50_000_000)
+                try? await Task.sleep(for: .milliseconds(50))
                 waited += 1
             }
         }
@@ -847,7 +853,7 @@ public final class AppState: ObservableObject {
 
         systemProxyGuardTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { break }
 
                 await MainActor.run {
@@ -1021,14 +1027,55 @@ public final class AppState: ObservableObject {
     }
 
     private func refreshNetworkDetectionInBackground() {
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 800_000_000)
+        scheduleNetworkDetect(delay: .seconds(1), logOnlyOnChange: false)
+    }
+
+    /// Unified, serialized, generation-guarded network detection.
+    /// Prevents stale slow probes from overwriting newer network states, and only writes to the log
+    /// when `logOnlyOnChange == false` or the detected result genuinely changed.
+    public func scheduleNetworkDetect(
+        delay: Duration = .zero,
+        logOnlyOnChange: Bool = false,
+        manual: Bool = false,
+        refreshInterfacesIfWebLogin: Bool = false
+    ) {
+        networkDetectTask?.cancel()
+        networkDetectGeneration &+= 1
+        let gen = networkDetectGeneration
+        if manual {
+            isRefreshingNetwork = true
+        }
+
+        networkDetectTask = Task { [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled else { return }
             let detectResult = await NetworkDetectorService.detect()
+            guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard let self else { return }
+                guard let self, gen == self.networkDetectGeneration else { return }
+                let previous = self.lastDetectResult
+                let hadInitial = self.hasCompletedInitialDetect
                 self.lastDetectResult = detectResult
-                self.logManager.append(detectResult.formattedLogLine, showTimestamp: false)
+                self.hasCompletedInitialDetect = true
+                self.isRefreshingNetwork = false
+
+                if !logOnlyOnChange || !hadInitial || detectResult != previous {
+                    self.logManager.append(detectResult.formattedLogLine, showTimestamp: false)
+                }
+                if refreshInterfacesIfWebLogin && self.mode == .webLogin {
+                    Task { await self.refreshInterfaces() }
+                }
                 self.onStatusChanged?()
+
+                // If startup silent update check failed while offline (e.g. unauthenticated ZJUWLAN),
+                // automatically catch up once internet connectivity becomes available.
+                if detectResult.isInternetAvailable && self.settings.autoCheckUpdates && !self.hasCompletedAutoUpdateCheck && !self.isCheckingUpdates {
+                    Task { [weak self] in
+                        await self?.checkForUpdates(interactive: false)
+                    }
+                }
             }
         }
     }
@@ -1142,7 +1189,7 @@ public final class AppState: ObservableObject {
 
         l2tpMonitorTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(interval) * 1_000_000_000)
+                try? await Task.sleep(for: .seconds(interval))
                 guard !Task.isCancelled else { break }
                 let reachable = await ShellRunner.sendIcmpEcho(targetIP: checkIP, timeoutMs: 1200)
                 await MainActor.run {
@@ -1224,7 +1271,9 @@ public final class AppState: ObservableObject {
         onStatusChanged?()
         logManager.append("正在检测浙大有线网网关...")
         let detect = await NetworkDetectorService.detect()
+        networkDetectGeneration &+= 1
         lastDetectResult = detect
+        hasCompletedInitialDetect = true
         isBusy = false
         onStatusChanged?()
 
@@ -1286,7 +1335,7 @@ public final class AppState: ObservableObject {
 
     private func checkL2tpRxChecksumIssueInBackground() {
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled else { return }
             let stillConnected = await MainActor.run { self?.isL2tpConnected ?? false }
             guard stillConnected else { return }
@@ -1374,18 +1423,7 @@ public final class AppState: ObservableObject {
 
     public func handleSystemDidWake() {
         logManager.append("检测到 Mac 从休眠唤醒，正在刷新网络环境状态...")
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            let detect = await NetworkDetectorService.detect()
-            await MainActor.run {
-                guard let self else { return }
-                self.lastDetectResult = detect
-                self.logManager.append(detect.formattedLogLine, showTimestamp: false)
-                if self.mode == .webLogin {
-                    Task { await self.refreshInterfaces() }
-                }
-            }
-        }
+        scheduleNetworkDetect(delay: .milliseconds(1500), logOnlyOnChange: false, refreshInterfacesIfWebLogin: true)
     }
 
     public func checkForUpdates(interactive: Bool = true) async {
@@ -1399,6 +1437,7 @@ public final class AppState: ObservableObject {
         let outcome = await UpdateCheckService.checkLatestRelease(currentVersion: Self.appVersion)
         switch outcome {
         case .updateAvailable(let current, let latest):
+            hasCompletedAutoUpdateCheck = true
             availableUpdate = latest
             updateStatusText = "发现新版本 \(latest.tagName)"
             logManager.append("检查更新：发现新版本 \(latest.tagName)（当前 v\(current)）")
@@ -1406,6 +1445,7 @@ public final class AppState: ObservableObject {
                 presentUpdateSheet(latest)
             }
         case .upToDate(let current, let latest):
+            hasCompletedAutoUpdateCheck = true
             availableUpdate = nil
             updateStatusText = "已是最新版本（v\(current)）"
             logManager.append("检查更新：当前 v\(current) 已是最新版本（GitHub 最新为 \(latest.tagName)）")
@@ -1473,7 +1513,9 @@ public final class AppState: ObservableObject {
         guard !isRunningDiagnosis else { return }
         isRunningDiagnosis = true
         let result = await NetworkDetectorService.detect()
+        networkDetectGeneration &+= 1
         lastDetectResult = result
+        hasCompletedInitialDetect = true
         logManager.append(result.formattedLogLine, showTimestamp: false)
         isRunningDiagnosis = false
     }
@@ -1500,6 +1542,8 @@ public final class AppState: ObservableObject {
     public func cleanUpWhenQuit() {
         guard hasStarted else { return }
         persistQuickState()
+        networkPathWatcher.stop()
+        networkDetectTask?.cancel()
         rvpnReconnectTask?.cancel()
         stopSystemProxyGuard()
         l2tpMonitorTask?.cancel()
