@@ -297,7 +297,6 @@ public final class ZjuConnectController: @unchecked Sendable {
     private var privilegedSession: PrivilegedStreamingSession?
     private var stdoutParser = StreamEventParser(tunMode: false)
     private var stderrParser = StreamEventParser(tunMode: false)
-    private var isStopping = false
 
     public var onEvent: (@Sendable (UUID, ZjuConnectEvent) -> Void)?
 
@@ -307,7 +306,6 @@ public final class ZjuConnectController: @unchecked Sendable {
         stop()
 
         lock.withLock {
-            isStopping = false
             stdoutParser = StreamEventParser(tunMode: options.tunMode)
             stderrParser = StreamEventParser(tunMode: options.tunMode)
         }
@@ -495,7 +493,6 @@ public final class ZjuConnectController: @unchecked Sendable {
         // Keep `privilegedSession` retained on `self` until `onTerminated` clears it
         // (unless waiting synchronously on quit) so `terminationHandler` is NEVER lost to early deinit!
         let (proc, priv) = lock.withLock { () -> (Process?, PrivilegedStreamingSession?) in
-            isStopping = true
             let p = standardProcess
             let s = privilegedSession
             if waitForExit {

@@ -34,9 +34,6 @@ public final class ThemeManager: ObservableObject {
         if let url = BinaryLocator.locateResource(subpath: "Icons/EagleMascot.jpeg"),
            let img = NSImage(contentsOf: url) {
             self.baseMascotImage = img
-        } else if let url = BinaryLocator.locateResource(subpath: "Icons/AppIconSource.jpeg"),
-                  let img = NSImage(contentsOf: url) {
-            self.baseMascotImage = img
         } else {
             self.baseMascotImage = nil
         }

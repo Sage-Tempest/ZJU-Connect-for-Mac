@@ -39,7 +39,7 @@ trap cleanup_build_temps EXIT
 rm -rf "$ICON_WORK" "$ICON_PNG" "$ICON_ICNS"
 mkdir -p "$ICON_WORK"
 
-swift "$ROOT_DIR/Scripts/generate_icon.swift" "$ICON_PNG" "$ROOT_DIR/Resources/Icons/AppIconSource.jpeg"
+swift "$ROOT_DIR/Scripts/generate_icon.swift" "$ICON_PNG" "$ROOT_DIR/Resources/Icons/EagleMascot.jpeg"
 for sz in 16 32 128 256 512; do
   sips -z $sz $sz "$ICON_PNG" --out "$ICON_WORK/icon_${sz}x${sz}.png" >/dev/null
   sz2=$((sz * 2))

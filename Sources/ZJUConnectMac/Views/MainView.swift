@@ -251,7 +251,7 @@ public struct MainView: View {
                             .padding(.vertical, 2)
                             .liquidGlassCapsule()
 
-                        if let update = appState.bannerUpdateRelease {
+                        if let update = appState.availableUpdate {
                             Button {
                                 appState.presentUpdateSheet(update)
                             } label: {
@@ -272,7 +272,7 @@ public struct MainView: View {
                             .transition(.scale.combined(with: .opacity))
                         }
                     }
-                    .animation(AppMotion.quickFeedback, value: appState.bannerUpdateRelease?.tagName)
+                    .animation(AppMotion.quickFeedback, value: appState.availableUpdate?.tagName)
                 }
 
                 Spacer()

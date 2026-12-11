@@ -178,7 +178,6 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
     private var cmdWriteFD: Int32 = -1
     private var monitorTimer: DispatchSourceTimer?
     private var logReadOffset: UInt64 = 0
-    private var isStarted = false
     private var isStopped = false
     private var didReportExit = false
 
@@ -387,7 +386,6 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
                 while proc.isRunning {
                     if FileManager.default.fileExists(atPath: self.startedMarkerURL.path) {
                         if startGate.tryComplete() {
-                            self.lock.withLock { self.isStarted = true }
                             self.startMonitoring()
                             continuation.resume(returning: ())
                         }

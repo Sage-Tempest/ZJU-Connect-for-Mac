@@ -23,15 +23,6 @@ public enum AppDesign {
 
     /// Adaptive code-block fill legible in both Light and Dark Mode
     public static let codeBlockBackground = Color.primary.opacity(0.06)
-
-    @MainActor
-    public static var brandGradient: LinearGradient {
-        LinearGradient(
-            colors: [brandDeepBlue, brandBrightBlue],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
 }
 
 public enum AppTypography {

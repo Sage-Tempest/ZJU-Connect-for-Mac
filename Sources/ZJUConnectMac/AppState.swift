@@ -67,7 +67,6 @@ public final class AppState: ObservableObject {
     @Published public var isCheckingUpdates = false
     @Published public var updateStatusText: String?
     @Published public var availableUpdate: ReleaseInfo?
-    @Published public var dismissedUpdateTag: String?
     @Published public var presentedUpdateRelease: ReleaseInfo?
     @Published public var showGuide = false
     @Published public var showAbout = false
@@ -1446,17 +1445,6 @@ public final class AppState: ObservableObject {
             let msg = res.stderr.isEmpty ? "用户取消了管理员授权" : res.stderr
             logManager.append("关闭 RX 硬件校验和卸载失败：\(msg)")
         }
-    }
-
-    public var bannerUpdateRelease: ReleaseInfo? {
-        guard let release = availableUpdate, release.tagName != dismissedUpdateTag else {
-            return nil
-        }
-        return release
-    }
-
-    public func dismissUpdateBanner() {
-        dismissedUpdateTag = availableUpdate?.tagName
     }
 
     @discardableResult
