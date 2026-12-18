@@ -1285,6 +1285,24 @@ struct CoreTests {
         try await MainActor.run { try manager.export(to: activeURL) }
         #expect(FileManager.default.fileExists(atPath: activeURL.path))
     }
+
+    @Test("StreamEventParser extracts initial and split-chunk updated virtual IPs for TUN DNS hot-sync")
+    func streamParserVirtualIPUpdates() {
+        let parser = StreamEventParser(tunMode: true)
+        let e1 = parser.feed(Data("2026/12/18 18:58:51 Received IP: 10.190.133.161\n".utf8))
+        #expect(e1.contains(.virtualIPUpdated("10.190.133.161")))
+
+        // Simulate split chunk right in the middle of the reassigned IP address
+        let e2 = parser.feed(Data("2026/12/18 19:29:30 Updated l3-tunnel virtual IP: 10.190.".utf8))
+        #expect(!e2.contains(where: { if case .virtualIPUpdated = $0 { return true }; return false }))
+
+        let e3 = parser.feed(Data("161.223\n".utf8))
+        #expect(e3.contains(.virtualIPUpdated("10.190.161.223")))
+
+        // Invalid IP is ignored
+        let e4 = parser.feed(Data("Updated l3-tunnel virtual IP: 999.999.1.1\n".utf8))
+        #expect(!e4.contains(where: { if case .virtualIPUpdated = $0 { return true }; return false }))
+    }
 }
 
 private func sendRawLoopbackHTTPRequest(port: UInt16, request: String) async throws -> String {

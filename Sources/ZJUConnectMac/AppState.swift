@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "0.3.0-dev"
+    public static let appVersion = "0.3.1-dev"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -91,6 +91,7 @@ public final class AppState: ObservableObject {
     private var activeRvpnHttpPort: Int = 11081
     private var activeRvpnSocks5Port: Int = 11080
     private var activeRvpnTunMode: Bool = false
+    private var activeRvpnHijackDns: Bool = false
     private var rvpnAutoReconnectAttempts: Int = 0
     private let maxRvpnAutoReconnectAttempts = 5
 
@@ -437,6 +438,7 @@ public final class AppState: ObservableObject {
         self.activeRvpnHttpPort = settings.httpPort
         self.activeRvpnSocks5Port = settings.socks5Port
         self.activeRvpnTunMode = settings.tunMode
+        self.activeRvpnHijackDns = settings.hijackDns
         self.isRvpnReady = false
         self.assignedRvpnIP = nil
         self.upstreamProxyRelay = activeRelay
@@ -580,12 +582,15 @@ public final class AppState: ObservableObject {
         switch event {
         case .output(let text):
             logManager.append(text, showTimestamp: false)
-            if let range = text.range(of: "Received IP: ") {
-                let tail = text[range.upperBound...]
-                let ip = String(tail.prefix(while: { !$0.isWhitespace && !$0.isNewline }))
-                if AppSettings.isValidIPv4(ip) {
-                    assignedRvpnIP = ip
-                }
+        case .virtualIPUpdated(let newIP):
+            let previousIP = assignedRvpnIP
+            assignedRvpnIP = newIP
+            if activeRvpnTunMode && activeRvpnHijackDns,
+               let oldIP = previousIP,
+               oldIP != newIP {
+                zjuConnectController?.syncTunDNS(from: oldIP, to: newIP)
+                logManager.append("检测到 TUN 虚拟 IP 变更（\(oldIP) → \(newIP)），已自动同步刷新系统 DNS 配置")
+                scheduleNetworkDetect(delay: .seconds(1), logOnlyOnChange: true)
             }
         case .ready:
             if !isRvpnReady {

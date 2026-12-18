@@ -11,12 +11,12 @@
   <p>
     <img alt="Platform" src="https://img.shields.io/badge/macOS-13.0%2B%20(Apple%20Silicon)-0D6EDB?style=flat-square&logo=apple&logoColor=white" />
     <img alt="Swift" src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" />
-    <img alt="Version" src="https://img.shields.io/badge/Version-v0.3.0--dev-1482E0?style=flat-square" />
+    <img alt="Version" src="https://img.shields.io/badge/Version-v0.3.1--dev-1482E0?style=flat-square" />
     <img alt="License" src="https://img.shields.io/badge/License-LGPL--3.0-17A675?style=flat-square" />
   </p>
 </div>
 
-> **开发阶段说明**：本项目当前处于 `0.2.X-dev` 活跃开发与持续打磨阶段。欢迎通过 [Issues](https://github.com/Sage-Tempest/ZJU-Connect-for-Mac/issues) 反馈问题或提交建议。  
+> **开发阶段说明**：本项目当前处于 `0.3.X-dev` 活跃开发与持续打磨阶段。欢迎通过 [Issues](https://github.com/Sage-Tempest/ZJU-Connect-for-Mac/issues) 反馈问题或提交 [Pull Requests](https://github.com/Sage-Tempest/ZJU-Connect-for-Mac/pulls) 共同完善。  
 > 功能设计对齐 [ZJU-Connect-for-Windows](https://github.com/Mythologyli/ZJU-Connect-for-Windows)，全部 macOS 客户端代码基于 Swift / SwiftUI / AppKit 独立原生编写。
 
 ---
@@ -70,7 +70,7 @@
 > 3. 关掉终端窗口，重新双击打开 **ZJU Connect for Mac** 即可正常使用。
 
 ### 第 2 步：填写浙大网络账号
-打开应用 → 点击底部 **「设置」→「通用」**，填入你的**浙大网络账号**（学号/工号）与**上网密码**，点击 **「应用」** 保存。
+打开应用 → 点击底部 **「设置 → 通用」**，填入你的**浙大网络账号**（学号/工号）与**上网密码**，点击 **「应用」** 保存。
 > **注意**：部分同学的「校园网络密码」与「浙大统一身份认证密码」并不相同，请填写用于连校园网/RVPN 的密码。密码通过 **macOS 钥匙串（Keychain）** 加密保存，不会以明文写入配置文件。
 
 ### 第 3 步：一键连接
@@ -97,12 +97,13 @@
 不用手写任何复杂分流规则，即可同时访问**浙大内网 / 学术数据库**与**其他网络**：
 
 1. 确保你的本地代理工具已开启本地 HTTP / 混合代理端口（例如 `7890`）。
-2. 打开本软件 **「设置」→「代理共存」**，勾选 **「非校网流量转发给上游 HTTP 代理」**。
+2. 打开本软件 **「设置 → 代理共存」**，开启 **「非校网流量转发给上游 HTTP 代理」**。
 3. 点击 **「自动检测」**（或手动填写如 `http://127.0.0.1:7890`），点击 **「应用」** 后连接 RVPN。
 
-**内置智能容错中继（不断网保护）**：
+**内置智能容错中继与第三方 TUN 自动绕过**：
 - 命中浙大内网及校内采购的学术数据库（IEEE / Springer / Elsevier 等）的请求自动走 **RVPN**，其余流量自动转交给上游代理。
-- 如果上游代理**没开或中途被关闭**，内置中继会在毫秒内自动将非校网流量切换为**直连**并提醒你，不会卡死断网；之后重新打开上游代理会自动无缝切回，无需重连 RVPN。
+- 若已开启其他软件的 **TUN 虚拟网卡模式**，启动 RVPN 时会自动检测并绑定物理网卡与真实 DHCP DNS（`--bind-interface` / `--local-dns-server`）绕过虚拟网卡劫持，无需在意启动顺序。
+- 如果上游代理**没开或中途被关闭**，内置中继会在毫秒内自动将非校网流量切换为**直连**并通过系统通知与主界面状态提醒你，不会卡死断网；之后重新打开上游代理会自动无缝切回，无需重连 RVPN。
 - 如果你在对方代理软件里开启了「系统代理守卫（System Proxy Guard）」，建议将其关闭，避免与本软件互相抢占 macOS 系统代理（本软件也内置防乒乓保护，检测到反复抢占会自动退让并提醒）。
 
 ---
@@ -113,7 +114,7 @@
 因为普通模式下软件只提供 HTTP / SOCKS5 代理，**OpenSSH 不会读取 `http_proxy` 环境变量，ICMP (`ping`) 也不走代理**。提供以下三种常用方案：
 
 ### 方案 A：开启「TUN 全局模式」
-在主界面勾选 **「TUN 全局模式」** 后连接（首次连接会弹出一次 Touch ID / 管理员授权，断开时无需重复授权且自动清理路由与 DNS）。  
+在主界面开启 **「TUN 全局模式」** 后连接（首次连接会弹出一次 Touch ID / 管理员授权，断开时无需重复授权且自动清理路由与 DNS；休眠唤醒后若虚拟 IP 变更也会自动热同步系统 DNS）。  
 开启后，终端里的 `ssh` / `scp` / `ping`、数据库客户端和各类 IDE 均可直接访问校内 `10.x.x.x` 地址。
 
 ### 方案 B：普通模式下临时 SSH / SCP
@@ -148,10 +149,10 @@ Host lab-server
 
 浙大校园有线网的 L2TP 协议不启用 IPsec，macOS 原生设置直接新建 L2TP 会拨号失败。本软件提供了一键配置方案：
 
-1. 将模式切换至 **有线网 L2TP**，点击 **「创建 L2TP VPN」**。
+1. 将模式切换至 **有线网 L2TP**，点击主界面 **「创建 VPN」**（或顶部菜单 **「高级 → 创建 L2TP VPN...」**）。
 2. 软件会自动向 `/etc/ppp/options` 写入 `plugin L2TP.ppp` 与 `l2tpnoipsec`，并生成 `.mobileconfig` 描述文件。
-3. 在弹出的 **「系统设置 → 通用 → 设备管理（或描述文件）」** 中点击安装即可完成创建，随后直接在软件里一键连接/断开。
-4. 如需校内直连加速（如访问校内 RDP / NexusHD），点击 **「设置静态路由」** 即可一键写入 11 条浙大校网静态路由。
+3. 在弹出的 **「系统设置 → 通用 → 设备管理」** 中双击安装即可完成创建，随后直接在软件里一键连接/断开。
+4. 如需校内直连加速（如访问校内 RDP / NexusHD），点击主界面 **「设置路由」** / **「删除路由」** 即可一键管理 11 条浙大校网静态路由；若部分 USB-C 扩展坞出现 L2TP 连上后网页打不开，软件会自动检测并提示一键修复。
 
 ---
 
@@ -217,7 +218,7 @@ cd ZJU-Connect-for-Mac
 # 2. 下载并校验上游核心二进制（zju-connect v1.3.1 & weblogin v1.0.3，仅存本地不入库）
 ./Scripts/fetch_binaries.sh
 
-# 3. 运行全部 36 项单元与集成测试
+# 3. 运行全部 37 项单元与集成测试
 # 若已安装完整 Xcode：
 swift test
 # 若仅安装 Command Line Tools（未装 Xcode.app）：
@@ -229,7 +230,7 @@ swift test -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLine
 
 打包完成后产物位于 `dist/`（已被 `.gitignore` 忽略，发布时请上传至 GitHub Releases）：
 - `dist/ZJU Connect for Mac.app`
-- `dist/ZJU-Connect-for-Mac-v0.3.0-dev-arm64.dmg`
+- `dist/ZJU-Connect-for-Mac-v0.3.1-dev-arm64.dmg`
 
 ### 仓库结构与开源范围说明
 
@@ -243,8 +244,9 @@ ZJU-Connect-for-Mac/
 │   └── ZJUConnectMac/                   # 原生 macOS 界面层（SwiftUI + AppKit）
 │       ├── ZJUConnectMacApp.swift       # AppKit 窗口生命周期、单实例保护、7 状态自定义菜单栏图标
 │       ├── AppState.swift               # 全局响应式状态机与会话管理
+│       ├── ThemeManager.swift           # 外观模式、系统强调色联动与图标动态着色
 │       └── Views/                       # 主界面、液态玻璃设计系统、设置页、使用指南/诊断/关于、交互式验证码弹窗
-├── Tests/ZJUConnectMacTests/            # 25 项单元与集成测试（中继、TUN、系统代理、日志脱敏、L2TP 等）
+├── Tests/ZJUConnectMacTests/            # 37 项单元与集成测试（中继、TUN、系统代理、日志脱敏、L2TP 等）
 ├── Scripts/                             # 上游二进制拉取校验脚本、macOS 图标生成脚本、DMG 打包脚本
 ├── Resources/
 │   ├── Icons/                           # 鹰娘应用图标与内嵌形象原图
@@ -265,3 +267,4 @@ ZJU-Connect-for-Mac/
 - **[ZJU-Connect-for-Windows](https://github.com/Mythologyli/ZJU-Connect-for-Windows)**（by Myth · `LGPL-3.0`）— 本项目的功能设计与交互参考来源
 - **[zju-connect](https://github.com/Mythologyli/zju-connect)**（by Myth & contributors · `AGPL-3.0`，基于 [lyc8503/EasierConnect](https://github.com/lyc8503/EasierConnect)）— 浙大 RVPN 核心命令行程序
 - **[zju-web-login](https://github.com/Mythologyli/zju-web-login)**（by Azuk 443 / Myth · `MIT`）— 浙大校园网网页认证登录命令行工具
+- 感谢社区贡献者 **[@1171800312](https://github.com/1171800312)**（PR #1）在第三方 TUN 共存、代理回退防死循环与非校园网提示上的重要贡献

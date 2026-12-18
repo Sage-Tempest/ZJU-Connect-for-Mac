@@ -164,6 +164,7 @@ public enum CaptchaPayloadBuilder {
 
 public enum ZjuConnectEvent: Equatable, Sendable {
     case output(String)
+    case virtualIPUpdated(String)
     case ready
     case loginFailed
     case accessDenied
@@ -179,6 +180,7 @@ public enum ZjuConnectEvent: Equatable, Sendable {
 public final class StreamEventParser: @unchecked Sendable {
     private var pendingBytes = Data()
     private var recentTail = ""
+    private var lineBuffer = ""
     private let tunMode: Bool
 
     public init(tunMode: Bool) {
@@ -202,6 +204,21 @@ public final class StreamEventParser: @unchecked Sendable {
         }
 
         var events: [ZjuConnectEvent] = [.output(decoded)]
+
+        // Parse complete newline-terminated lines for virtual IP assignment/reassignment
+        // so an IP split across chunk boundaries is never truncated.
+        lineBuffer.append(decoded)
+        while let nlIdx = lineBuffer.firstIndex(of: "\n") {
+            let completeLine = String(lineBuffer[..<nlIdx])
+            lineBuffer.removeSubrange(...nlIdx)
+            if let ip = Self.extractVirtualIP(fromLine: completeLine) {
+                events.append(.virtualIPUpdated(ip))
+            }
+        }
+        if lineBuffer.count > 4096 {
+            lineBuffer = String(lineBuffer.suffix(1024))
+        }
+
         let detected = Self.detectSignals(in: decoded, combinedWindow: searchWindow, tunMode: tunMode)
         events.append(contentsOf: detected)
 
@@ -220,6 +237,22 @@ public final class StreamEventParser: @unchecked Sendable {
         }
 
         return events
+    }
+
+    /// Extracts an IPv4 address from `zju-connect` virtual IP log lines:
+    /// - `Received IP: 10.190.133.161`
+    /// - `Updated l3-tunnel virtual IP: 10.190.161.223`
+    public static func extractVirtualIP(fromLine line: String) -> String? {
+        for marker in ["Updated l3-tunnel virtual IP: ", "Received IP: "] {
+            if let range = line.range(of: marker) {
+                let tail = line[range.upperBound...]
+                let ip = String(tail.prefix(while: { !$0.isWhitespace && !$0.isNewline }))
+                if AppSettings.isValidIPv4(ip) {
+                    return ip
+                }
+            }
+        }
+        return nil
     }
 
     private func decodeValidUTF8Prefix() -> String {
@@ -487,6 +520,14 @@ public final class ZjuConnectController: @unchecked Sendable {
         if let pipe, let data = payload.data(using: .utf8) {
             try? pipe.fileHandleForWriting.write(contentsOf: data)
         }
+    }
+
+    /// Hot-syncs macOS system DNS servers in an active privileged TUN session when `zju-connect`
+    /// reassigns its l3-tunnel virtual IP mid-session (e.g. after sleep/wake), preventing DNS timeouts.
+    public func syncTunDNS(from oldIP: String, to newIP: String) {
+        guard AppSettings.isValidIPv4(oldIP), AppSettings.isValidIPv4(newIP), oldIP != newIP else { return }
+        let priv = lock.withLock { privilegedSession }
+        priv?.sendControlCommand("SYNC_DNS \(oldIP) \(newIP)")
     }
 
     public func stop(waitForExit: Bool = false) {

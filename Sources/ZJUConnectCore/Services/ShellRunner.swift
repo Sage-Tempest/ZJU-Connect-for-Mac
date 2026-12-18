@@ -244,6 +244,31 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
               done
               kill -KILL "$CHILD_PID" 2>/dev/null
               break
+            elif [[ "$line" == SYNC_DNS\\ * ]]; then
+              typeset -a parts=(${=line})
+              OLD_DNS="${parts[2]}"
+              NEW_DNS="${parts[3]}"
+              if [[ "$OLD_DNS" =~ '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$' ]] && [[ "$NEW_DNS" =~ '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$' ]]; then
+                /usr/sbin/networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | while IFS= read -r svc; do
+                  [ -z "$svc" ] && continue
+                  [[ "$svc" == \\** ]] && continue
+                  typeset -a cur_dns=(${(f)"$(/usr/sbin/networksetup -getdnsservers "$svc" 2>/dev/null)"})
+                  matched=0
+                  typeset -a new_dns=()
+                  for d in "${cur_dns[@]}"; do
+                    if [ "$d" = "$OLD_DNS" ]; then
+                      new_dns+=("$NEW_DNS")
+                      matched=1
+                    elif [[ "$d" =~ '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$' ]] || [[ "$d" == *:* ]]; then
+                      new_dns+=("$d")
+                    fi
+                  done
+                  if [ "$matched" -eq 1 ] && [ "${#new_dns[@]}" -gt 0 ]; then
+                    /usr/sbin/networksetup -setdnsservers "$svc" "${new_dns[@]}" >/dev/null 2>&1 || true
+                  fi
+                done
+                /usr/bin/dscacheutil -flushcache 2>/dev/null || true
+              fi
             fi
           done < "$CMD_FIFO"
         ) &
@@ -401,6 +426,23 @@ public final class PrivilegedStreamingSession: @unchecked Sendable {
         let fd = lock.withLock { stdinWriteFD }
         guard fd >= 0 else { return }
         let data = Data(text.utf8)
+        data.withUnsafeBytes { rawBuffer in
+            if let baseAddress = rawBuffer.baseAddress {
+                _ = write(fd, baseAddress, rawBuffer.count)
+            }
+        }
+    }
+
+    /// Sends a single-line control command (e.g. `SYNC_DNS <oldIP> <newIP>`) to the privileged
+    /// wrapper script via `cmd.fifo` without requiring another admin prompt.
+    public func sendControlCommand(_ command: String) {
+        guard !command.contains("\n"), !command.contains("\r"), !command.isEmpty else { return }
+        let fd: Int32 = lock.withLock {
+            guard !isStopped else { return -1 }
+            return cmdWriteFD
+        }
+        guard fd >= 0 else { return }
+        let data = Data((command + "\n").utf8)
         data.withUnsafeBytes { rawBuffer in
             if let baseAddress = rawBuffer.baseAddress {
                 _ = write(fd, baseAddress, rawBuffer.count)
