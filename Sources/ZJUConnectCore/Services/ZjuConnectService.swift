@@ -19,6 +19,7 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
     public var dialDirectProxy: String
     public var bindInterface: String
     public var localDnsServer: String
+    public var secondaryDnsServer: String
     public var clientDataFile: String
     public var graphCodeFile: String
     public var loginDomain: String
@@ -42,6 +43,7 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
         dialDirectProxy: String = "",
         bindInterface: String = "",
         localDnsServer: String = "",
+        secondaryDnsServer: String = "",
         clientDataFile: String = "",
         graphCodeFile: String = "",
         loginDomain: String = "Radius"
@@ -64,6 +66,7 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
         self.dialDirectProxy = dialDirectProxy
         self.bindInterface = bindInterface
         self.localDnsServer = localDnsServer
+        self.secondaryDnsServer = secondaryDnsServer
         self.clientDataFile = clientDataFile
         self.graphCodeFile = graphCodeFile
         self.loginDomain = loginDomain
@@ -121,6 +124,9 @@ public struct ZjuConnectLaunchOptions: Equatable, Sendable {
         }
         if !localDnsServer.isEmpty {
             args += ["--local-dns-server", localDnsServer]
+        }
+        if !secondaryDnsServer.isEmpty {
+            args += ["--secondary-dns-server", secondaryDnsServer]
         }
         if !clientDataFile.isEmpty {
             args += ["--client-data-file", clientDataFile]

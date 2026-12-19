@@ -1303,6 +1303,54 @@ struct CoreTests {
         let e4 = parser.feed(Data("Updated l3-tunnel virtual IP: 999.999.1.1\n".utf8))
         #expect(!e4.contains(where: { if case .virtualIPUpdated = $0 { return true }; return false }))
     }
+
+    @Test("ZjuConnectLaunchOptions emits --secondary-dns-server when specified and LogManager batches multi-line chunks")
+    func secondaryDNSOptionAndLogBatching() async throws {
+        let withSecondary = ZjuConnectLaunchOptions(
+            protocolName: "atrust",
+            username: "testuser",
+            password: "secret",
+            tunMode: true,
+            secondaryDnsServer: NetworkInterfaceService.fallbackPublicDNSServer
+        )
+        let argsWith = withSecondary.buildArguments()
+        if let idx = argsWith.firstIndex(of: "--secondary-dns-server") {
+            #expect(idx + 1 < argsWith.count)
+            #expect(argsWith[idx + 1] == "223.5.5.5")
+        } else {
+            Issue.record("Expected --secondary-dns-server flag to be present")
+        }
+
+        let withoutSecondary = ZjuConnectLaunchOptions(
+            protocolName: "atrust",
+            username: "testuser",
+            password: "secret",
+            tunMode: true
+        )
+        #expect(!withoutSecondary.buildArguments().contains("--secondary-dns-server"))
+
+        // Batch append a single chunk with more lines than maxEntries
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("log-batch-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let manager = await MainActor.run {
+            LogManager(
+                logsDirectory: tmpDir,
+                maxEntries: 5,
+                maxFileBytes: 256,
+                maxRetainedFiles: 4,
+                maxTotalDiskBytes: 2048,
+                maxLineLength: 64
+            )
+        }
+        let burst = (1...12).map { "burst-line-\($0)" }.joined(separator: "\n")
+        await MainActor.run { manager.append(burst, showTimestamp: false) }
+        let texts = await MainActor.run { manager.entries.map(\.text) }
+        let lastID = await MainActor.run { manager.lastEntryID }
+        #expect(texts == ["burst-line-8", "burst-line-9", "burst-line-10", "burst-line-11", "burst-line-12"])
+        #expect(lastID == 12)
+    }
 }
 
 private func sendRawLoopbackHTTPRequest(port: UInt16, request: String) async throws -> String {

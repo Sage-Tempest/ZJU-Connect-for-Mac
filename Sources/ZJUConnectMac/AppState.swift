@@ -37,7 +37,7 @@ public enum PendingChallenge: Identifiable {
 
 @MainActor
 public final class AppState: ObservableObject {
-    public static let appVersion = "0.3.1-dev"
+    public static let appVersion = "0.3.2-dev"
 
     @Published public var settings: AppSettings
     @Published public var password: String
@@ -427,6 +427,11 @@ public final class AppState: ObservableObject {
             dialDirectProxy: effectiveDialDirectProxy,
             bindInterface: underlayBypass?.bindInterface ?? "",
             localDnsServer: underlayBypass?.localDNSServer ?? "",
+            // Explicitly specify a concrete public secondary DNS server rather than upstream's
+            // default "auto": in zju-connect v1.3.1, "auto" picks the campus secondary DNS
+            // (10.10.2.21) but fails to register it in the TUN DNS-hijack exclusion list, causing
+            // failed queries to loop back through utun with recursive ".local" amplification.
+            secondaryDnsServer: NetworkInterfaceService.fallbackPublicDNSServer,
             clientDataFile: BinaryLocator.clientDataFileURL.path,
             graphCodeFile: BinaryLocator.graphCodeFileURL.path,
             loginDomain: settings.authAccountType.loginDomain

@@ -82,6 +82,11 @@ public final class LogManager: ObservableObject {
         guard !normalized.isEmpty else { return }
 
         let lines = normalized.components(separatedBy: "\n")
+        let timestampPrefix = showTimestamp ? "\(timestampFormatter.string(from: Date())) " : ""
+        var newEntries: [LogEntry] = []
+        newEntries.reserveCapacity(lines.count)
+        var diskChunk = Data()
+
         for rawLine in lines {
             let sanitized = Self.sanitize(rawLine)
             let safeLine: String
@@ -91,26 +96,40 @@ public final class LogManager: ObservableObject {
                 safeLine = sanitized
             }
 
-            let formatted: String
-            if showTimestamp {
-                formatted = "\(timestampFormatter.string(from: Date())) \(safeLine)"
-            } else {
-                formatted = safeLine
-            }
-
+            let formatted = showTimestamp ? "\(timestampPrefix)\(safeLine)" : safeLine
             let entry = LogEntry(id: nextID, text: formatted)
             nextID += 1
-            entries.append(entry)
-            lastEntryID = entry.id
+            newEntries.append(entry)
 
             if let data = (formatted + "\n").data(using: .utf8) {
-                writeDataWithRotation(data)
+                if currentFileBytes + UInt64(diskChunk.count + data.count) > maxFileBytes {
+                    if !diskChunk.isEmpty {
+                        writeDataWithRotation(diskChunk)
+                        diskChunk.removeAll(keepingCapacity: true)
+                    }
+                    writeDataWithRotation(data)
+                } else {
+                    diskChunk.append(data)
+                }
             }
         }
 
-        if entries.count > maxEntries {
-            entries.removeFirst(entries.count - maxEntries)
+        if !diskChunk.isEmpty {
+            writeDataWithRotation(diskChunk)
         }
+
+        guard let last = newEntries.last else { return }
+        if newEntries.count >= maxEntries {
+            entries = Array(newEntries.suffix(maxEntries))
+        } else {
+            var updated = entries
+            updated.append(contentsOf: newEntries)
+            if updated.count > maxEntries {
+                updated.removeFirst(updated.count - maxEntries)
+            }
+            entries = updated
+        }
+        lastEntryID = last.id
     }
 
     public func clear(header: String) {

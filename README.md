@@ -218,7 +218,7 @@ cd ZJU-Connect-for-Mac
 # 2. 下载并校验上游核心二进制（zju-connect v1.3.1 & weblogin v1.0.3，仅存本地不入库）
 ./Scripts/fetch_binaries.sh
 
-# 3. 运行全部 37 项单元与集成测试
+# 3. 运行全部 38 项单元与集成测试
 # 若已安装完整 Xcode：
 swift test
 # 若仅安装 Command Line Tools（未装 Xcode.app）：
@@ -230,7 +230,7 @@ swift test -Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLine
 
 打包完成后产物位于 `dist/`（已被 `.gitignore` 忽略，发布时请上传至 GitHub Releases）：
 - `dist/ZJU Connect for Mac.app`
-- `dist/ZJU-Connect-for-Mac-v0.3.1-dev-arm64.dmg`
+- `dist/ZJU-Connect-for-Mac-v0.3.2-dev-arm64.dmg`
 
 ### 仓库结构与开源范围说明
 
@@ -246,7 +246,7 @@ ZJU-Connect-for-Mac/
 │       ├── AppState.swift               # 全局响应式状态机与会话管理
 │       ├── ThemeManager.swift           # 外观模式、系统强调色联动与图标动态着色
 │       └── Views/                       # 主界面、液态玻璃设计系统、设置页、使用指南/诊断/关于、交互式验证码弹窗
-├── Tests/ZJUConnectMacTests/            # 37 项单元与集成测试（中继、TUN、系统代理、日志脱敏、L2TP 等）
+├── Tests/ZJUConnectMacTests/            # 38 项单元与集成测试（中继、TUN、系统代理、日志脱敏、L2TP 等）
 ├── Scripts/                             # 上游二进制拉取校验脚本、macOS 图标生成脚本、DMG 打包脚本
 ├── Resources/
 │   ├── Icons/                           # 鹰娘应用图标与内嵌形象原图
